@@ -37,8 +37,7 @@ struct PortalActor: Equatable {
     var workerAccount: WorkerAccountInfo?
     var partnerAccount: PartnerAccountInfo?
 
-    var isWorker: Bool { workerAccount != nullIfPartnerNil }
-    private var nullIfPartnerNil: Bool { partnerAccount == nil }
+    var isWorker: Bool { workerAccount != nil && partnerAccount == nil }
 
     var isVendor: Bool { partnerAccount?.partnerKind == "VENDOR" }
     var isCollaborator: Bool { partnerAccount?.partnerKind == "COLLABORATOR" }
