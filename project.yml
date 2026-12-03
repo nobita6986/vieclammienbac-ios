@@ -1,0 +1,136 @@
+name: ViecLamHRPartner
+options:
+  bundleIdPrefix: vn.com.vieclammienbac
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+  generateEmptyDirectories: true
+
+configs:
+  Debug: debug
+  Release: release
+  UAT: release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    MARKETING_VERSION: "1.0.10"
+    APP_DISPLAY_VERSION: "1.0.10.03122026"
+    CURRENT_PROJECT_VERSION: "10"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  ViecLamHRPartner:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ViecLamHRPartner
+        excludes:
+          - "Info*.plist"
+    settings:
+      base:
+        PRODUCT_NAME: ViecLamHRPartner
+        PRODUCT_MODULE_NAME: ViecLamHRPartner
+        PRODUCT_BUNDLE_IDENTIFIER: vn.com.vieclammienbac.app
+        INFOPLIST_FILE: ViecLamHRPartner/Info.plist
+        APP_DISPLAY_NAME: "Việc làm HRPartner"
+        DEFAULT_SERVER_HOST: "hrpartner.vn"
+        MARKETING_VERSION: "1.0.10"
+        APP_DISPLAY_VERSION: "1.0.10.03122026"
+        CURRENT_PROJECT_VERSION: "10"
+      configs:
+        Debug:
+          DEFAULT_SERVER_HOST: "x-ai.click"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) UAT_DIAGNOSTICS"
+        UAT:
+          APP_DISPLAY_NAME: "Việc làm HRPartner"
+          DEFAULT_SERVER_HOST: "x-ai.click"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) UAT_DIAGNOSTICS"
+    info:
+      path: ViecLamHRPartner/Info.plist
+      properties:
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundlePackageType: APPL
+        LSRequiresIPhoneOS: true
+        UIUserInterfaceStyle: Light
+        UILaunchScreen: {}
+        NSCameraUsageDescription: "Ứng dụng cần quyền truy cập Camera để chụp ảnh xác thực chấm công."
+        NSLocationWhenInUseUsageDescription: "Ứng dụng cần quyền truy cập Vị trí GPS chính xác để xác thực địa điểm chấm công."
+        APP_DISPLAY_NAME: $(APP_DISPLAY_NAME)
+        APP_DISPLAY_VERSION: $(APP_DISPLAY_VERSION)
+        DEFAULT_SERVER_HOST: $(DEFAULT_SERVER_HOST)
+        ITSAppUsesNonExemptEncryption: false
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+
+  ViecLamHRPartnerTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ViecLamHRPartnerTests
+        excludes:
+          - "Info*.plist"
+    dependencies:
+      - target: ViecLamHRPartner
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: vn.com.vieclammienbac.app.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ViecLamHRPartner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ViecLamHRPartner"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  ViecLamHRPartner:
+    build:
+      targets:
+        ViecLamHRPartner: all
+        ViecLamHRPartnerTests: [test]
+    run:
+      config: Release
+    test:
+      config: Debug
+      targets:
+        - ViecLamHRPartnerTests
+    profile:
+      config: Release
+    analyze:
+      config: Release
+    archive:
+      config: Release
+
+  ViecLamHRPartner-UAT:
+    build:
+      targets:
+        ViecLamHRPartner: all
+        ViecLamHRPartnerTests: [test]
+    run:
+      config: UAT
+    test:
+      config: Debug
+      targets:
+        - ViecLamHRPartnerTests
+    profile:
+      config: UAT
+    analyze:
+      config: UAT
+    archive:
+      config: UAT

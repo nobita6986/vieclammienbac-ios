@@ -1,0 +1,630 @@
+import SwiftUI
+
+struct PortalAppShellView: View {
+    let httpClient: PortalHttpClient
+    let authService: PortalAuthService
+    let publicJobsService: PublicJobsService
+    let workerService: WorkerPortalService
+    let partnerService: PartnerPortalService
+    @Binding var deepLinkPath: String?
+
+    @EnvironmentObject private var themeStore: ThemeStore
+    @State private var currentActor: PortalActor? = nil
+    @State private var bootstrappingSession: Bool = true
+    @State private var activeTab: PortalAppTab = .jobs
+    @State private var sessionEpoch: Int = 0
+
+    @State private var accountMenuOpen: Bool = false
+    @State private var changePasswordOpen: Bool = false
+    @State private var themePickerOpen: Bool = false
+    @State private var toastState: (message: String, style: HrpToastBanner.Style)? = nil
+    @State private var sessionExpiredNotice: String? = nil
+
+    var body: some View {
+        Group {
+            if bootstrappingSession {
+                bootstrapSplash
+            } else {
+                mainShell
+            }
+        }
+        .task {
+            await bootstrapSessionIfNeeded()
+        }
+        .onChange(of: deepLinkPath) { newValue in
+            consumeDeepLinkIfReady(newValue)
+        }
+        .onChange(of: bootstrappingSession) { ready in
+            if !ready {
+                consumeDeepLinkIfReady(deepLinkPath)
+            }
+        }
+        .sheet(isPresented: $accountMenuOpen) {
+            if let actor = currentActor {
+                AccountMenuSheet(
+                    actor: actor,
+                    onNavigateTab: { tab in
+                        toastState = nil
+                        activeTab = tab
+                    },
+                    onOpenChangePassword: { changePasswordOpen = true },
+                    onOpenThemePicker: { themePickerOpen = true },
+                    onLogout: { performLogout() }
+                )
+                .environmentObject(themeStore)
+            }
+        }
+        .sheet(isPresented: $changePasswordOpen) {
+            if let actor = currentActor {
+                ChangePasswordSheet(
+                    authService: authService,
+                    isWorkerVoluntaryNotice: actor.isWorker,
+                    onSessionExpired: { handleSessionExpired() },
+                    onSuccess: { msg in
+                        toastState = (msg, .success)
+                    }
+                )
+                .environmentObject(themeStore)
+            }
+        }
+        .sheet(isPresented: $themePickerOpen) {
+            ThemePickerSheet()
+                .environmentObject(themeStore)
+        }
+    }
+
+    private var bootstrapSplash: some View {
+        ZStack {
+            themeStore.palette.background.ignoresSafeArea()
+            VStack(spacing: 14) {
+                Image("HRPLogoIcon")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+                    .padding(10)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous)
+                            .stroke(themeStore.palette.topBarBorder, lineWidth: 0.8)
+                    )
+                Text("Việc làm HRPartner")
+                    .font(.headline.weight(.heavy))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                ProgressView()
+                    .tint(themeStore.palette.primary)
+                Text("Đang khôi phục phiên đăng nhập…")
+                    .font(.caption)
+                    .foregroundStyle(SemanticColors.textSecondary)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 24)
+            .hrpCardSurface(cornerRadius: HrpDesignTokens.radiusHero)
+        }
+        .accessibilityIdentifier("portal_bootstrap_splash")
+    }
+
+    private var mainShell: some View {
+        let visibleTabs = PortalRouteGuard.tabsForRole(currentActor)
+        let effectiveTab = visibleTabs.contains(activeTab)
+            ? activeTab
+            : PortalRouteGuard.defaultLandingTab(currentActor)
+
+        return VStack(spacing: 0) {
+            topBar
+
+            ZStack(alignment: .top) {
+                tabContent(for: effectiveTab)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id("\(sessionEpoch)-\(effectiveTab.rawValue)")
+
+                if let toast = toastState {
+                    HrpToastBanner(
+                        message: toast.message,
+                        style: toast.style,
+                        onDismiss: { toastState = nil }
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            PortalBottomTabBar(
+                tabs: visibleTabs,
+                selectedTab: effectiveTab,
+                onSelect: { tab in
+                    toastState = nil
+                    activeTab = tab
+                }
+            )
+        }
+        .background(themeStore.palette.background)
+        .animation(.easeInOut(duration: 0.2), value: toastState != nil)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image("HRPLogoIcon")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 30, height: 30)
+                    .frame(width: 40, height: 40)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            .stroke(themeStore.palette.topBarBorder, lineWidth: 0.8)
+                    )
+                    .shadow(color: Color.black.opacity(0.04), radius: 3, x: 0, y: 1)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Việc làm HRPartner")
+                        .font(.system(size: 17, weight: .heavy))
+                        .foregroundStyle(SemanticColors.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    if let subtitle = currentActor?.headerSubtitle {
+                        Text(subtitle)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(SemanticColors.textSecondary)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("header_actor_subtitle")
+                    }
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if currentActor != nil {
+                Button {
+                    HapticsManager.lightImpact()
+                    accountMenuOpen = true
+                } label: {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(SemanticColors.textPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.92), in: Circle())
+                        .overlay(Circle().stroke(themeStore.palette.topBarBorder, lineWidth: 0.8))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(HrpPressableButtonStyle())
+                .accessibilityLabel("Menu tài khoản")
+                .accessibilityIdentifier("header_account_menu_button")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+        .background(themeStore.palette.topBar.opacity(0.88))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(SemanticColors.borderSubtle.opacity(0.85))
+                .frame(height: 0.5)
+        }
+    }
+
+    @ViewBuilder
+    private func tabContent(for tab: PortalAppTab) -> some View {
+        switch tab {
+        case .jobs:
+            PublicJobsView(
+                service: publicJobsService,
+                workerActor: currentActor?.isWorker == true ? currentActor : nil,
+                onSessionExpired: { handleSessionExpired() }
+            )
+        case .intro:
+            PublicIntroView()
+        case .contact:
+            PublicContactView()
+        case .login:
+            PortalLoginView(
+                authService: authService,
+                sessionExpiredNotice: sessionExpiredNotice,
+                onLoginSuccess: { actor in
+                    sessionExpiredNotice = nil
+                    toastState = nil
+                    currentActor = actor
+                    sessionEpoch += 1
+                    activeTab = PortalRouteGuard.defaultLandingTab(actor)
+                },
+                onBrowseJobs: {
+                    activeTab = .jobs
+                }
+            )
+        case .workerAttendance:
+            WorkerAttendanceView(
+                viewModel: WorkerAttendanceViewModel(
+                    workerService: workerService,
+                    onSessionExpired: { handleSessionExpired() }
+                )
+            )
+        case .workerEpisodes:
+            WorkerEpisodesView(
+                workerService: workerService,
+                onSessionExpired: { handleSessionExpired() }
+            )
+        case .workerPayroll:
+            WorkerPayrollComingSoonView(onBrowseJobs: { activeTab = .jobs })
+        case .workerProfile:
+            if let actor = currentActor {
+                WorkerProfileView(
+                    actor: actor,
+                    workerService: workerService,
+                    onOpenChangePassword: { changePasswordOpen = true },
+                    onSessionExpired: { handleSessionExpired() },
+                    onLogout: { performLogout() }
+                )
+            }
+        case .partnerRecruitment:
+            PartnerRecruitmentView(
+                partnerService: partnerService,
+                onSessionExpired: { handleSessionExpired() }
+            )
+        case .partnerWorkers:
+            PartnerWorkersView(
+                partnerService: partnerService,
+                onSessionExpired: { handleSessionExpired() }
+            )
+        case .partnerFinance:
+            PartnerFinanceView(
+                partnerService: partnerService,
+                onSessionExpired: { handleSessionExpired() }
+            )
+        case .partnerProfile:
+            if let actor = currentActor {
+                PartnerProfileView(
+                    actor: actor,
+                    partnerService: partnerService,
+                    onProfileUpdated: { newName in
+                        if var updated = currentActor {
+                            updated.displayName = newName
+                            currentActor = updated
+                        }
+                    },
+                    onOpenChangePassword: { changePasswordOpen = true },
+                    onSessionExpired: { handleSessionExpired() },
+                    onLogout: { performLogout() }
+                )
+            }
+        }
+    }
+
+    @MainActor
+    private func bootstrapSessionIfNeeded() async {
+        guard authService.hasStoredSessionCookies else {
+            bootstrappingSession = false
+            return
+        }
+        do {
+            if let restored = try await authService.fetchSession() {
+                currentActor = restored
+                sessionEpoch += 1
+                activeTab = PortalRouteGuard.defaultLandingTab(restored)
+            }
+        } catch {
+            // Keep guest fallback on startup transient network error
+        }
+        bootstrappingSession = false
+    }
+
+    private func consumeDeepLinkIfReady(_ rawPath: String?) {
+        guard !bootstrappingSession, let rawPath = rawPath?.nilIfEmpty else { return }
+        switch PortalRouteGuard.resolveDeepLink(rawPath, actor: currentActor) {
+        case .openTab(let target):
+            activeTab = target
+        case .denied(let fallback, let message):
+            toastState = (message, .warning)
+            activeTab = fallback
+        }
+        deepLinkPath = nil
+    }
+
+    private func handleSessionExpired() {
+        httpClient.cookieStore.clearHost(httpClient.normalizedBaseUrl)
+        currentActor = nil
+        sessionEpoch += 1
+        accountMenuOpen = false
+        changePasswordOpen = false
+        sessionExpiredNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+        toastState = nil
+        activeTab = .login
+    }
+
+    private func performLogout() {
+        Task {
+            await authService.logout()
+            currentActor = nil
+            sessionEpoch += 1
+            accountMenuOpen = false
+            changePasswordOpen = false
+            sessionExpiredNotice = nil
+            toastState = nil
+            activeTab = .jobs
+        }
+    }
+}
+
+private struct PortalBottomTabBar: View {
+    let tabs: [PortalAppTab]
+    let selectedTab: PortalAppTab
+    let onSelect: (PortalAppTab) -> Void
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(tabs) { tab in
+                let selected = tab == selectedTab
+                Button {
+                    HapticsManager.selection()
+                    onSelect(tab)
+                } label: {
+                    VStack(spacing: 3) {
+                        ZStack {
+                            // Never animate from Color.clear (transparent black); use primaryLight.opacity(0) to avoid dark flash
+                            Capsule()
+                                .fill(
+                                    selected
+                                        ? themeStore.palette.primaryLight
+                                        : themeStore.palette.primaryLight.opacity(0)
+                                )
+                                .frame(width: 46, height: 28)
+
+                            Image(systemName: selected ? tab.selectedSystemImage : tab.systemImage)
+                                .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? themeStore.palette.primary : SemanticColors.textMuted)
+                        }
+
+                        Text(tab.label)
+                            .font(.system(size: 11, weight: selected ? .bold : .medium))
+                            .foregroundStyle(selected ? themeStore.palette.primary : SemanticColors.textMuted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .animation(.easeOut(duration: 0.16), value: selectedTab)
+                .accessibilityIdentifier("bottom_nav_\(tab.rawValue)")
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+        .background(.ultraThinMaterial)
+        .background(SemanticColors.surface.opacity(0.92))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(SemanticColors.borderSubtle.opacity(0.85))
+                .frame(height: 0.5)
+        }
+        .accessibilityIdentifier("portal_bottom_nav_bar")
+    }
+}
+
+private struct AccountMenuSheet: View {
+    let actor: PortalActor
+    let onNavigateTab: (PortalAppTab) -> Void
+    let onOpenChangePassword: () -> Void
+    let onOpenThemePicker: () -> Void
+    let onLogout: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    private var myWorkItems: [(tab: PortalAppTab, title: String, icon: String, id: String)] {
+        if actor.isWorker {
+            return [
+                (.workerAttendance, "Chấm công", "calendar.badge.checkmark", "menu_worker_attendance"),
+                (.workerEpisodes, "Lịch sử làm việc", "clock.arrow.circlepath", "menu_worker_history"),
+                (.workerPayroll, "Bảng lương", "wallet.pass.fill", "menu_worker_payroll"),
+                (.workerProfile, "Hồ sơ NLĐ", "person.text.rectangle.fill", "menu_worker_profile")
+            ]
+        }
+        if actor.isVendor {
+            return [
+                (.partnerRecruitment, "Tuyển dụng của tôi", "chart.bar.fill", "menu_vendor_recruitment"),
+                (.partnerWorkers, "Danh sách NLĐ", "person.3.fill", "menu_vendor_workers"),
+                (.partnerFinance, "Sổ công nợ", "wallet.pass.fill", "menu_vendor_finance"),
+                (.partnerProfile, "Hồ sơ của tôi", "person.text.rectangle.fill", "menu_vendor_profile")
+            ]
+        }
+        if actor.isCollaborator {
+            return [
+                (.partnerProfile, "Hồ sơ của tôi", "person.text.rectangle.fill", "menu_ctv_profile")
+            ]
+        }
+        return []
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("CỔNG VIỆC LÀM")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(SemanticColors.textMuted)
+
+                    // MANDATORY: "Việc đang tuyển" comes BEFORE "Công việc của tôi"
+                    menuRow(
+                        title: "Việc đang tuyển",
+                        icon: "briefcase.fill",
+                        highlighted: true,
+                        id: "menu_public_jobs_first"
+                    ) {
+                        dismiss()
+                        onNavigateTab(.jobs)
+                    }
+
+                    if !myWorkItems.isEmpty {
+                        Divider().padding(.vertical, 4)
+                        Text("CÔNG VIỆC CỦA TÔI")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(SemanticColors.textMuted)
+
+                        ForEach(myWorkItems, id: \.id) { item in
+                            menuRow(title: item.title, icon: item.icon, highlighted: false, id: item.id) {
+                                dismiss()
+                                onNavigateTab(item.tab)
+                            }
+                        }
+                    }
+
+                    Divider().padding(.vertical, 4)
+
+                    menuRow(title: "Đổi mật khẩu", icon: "key.fill", highlighted: false, id: "menu_change_password") {
+                        dismiss()
+                        onOpenChangePassword()
+                    }
+
+                    menuRow(title: "Chủ đề màu sắc", icon: "paintpalette.fill", highlighted: false, id: "menu_theme_picker") {
+                        dismiss()
+                        onOpenThemePicker()
+                    }
+                }
+                .padding(16)
+            }
+            .background(themeStore.palette.background)
+            .navigationTitle(actor.displayName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    HapticsManager.warning()
+                    dismiss()
+                    onLogout()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                        Text("Đăng xuất")
+                            .font(.subheadline.weight(.bold))
+                    }
+                    .foregroundStyle(SemanticColors.dangerText)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            .stroke(SemanticColors.dangerBorder, lineWidth: 1)
+                    )
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial)
+                .accessibilityIdentifier("account_menu_logout_button")
+            }
+        }
+        .hrpSheetPresentation(detents: [.medium, .large])
+        .accessibilityIdentifier("account_menu_dialog")
+    }
+
+    private func menuRow(
+        title: String,
+        icon: String,
+        highlighted: Bool,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            HapticsManager.lightImpact()
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(themeStore.palette.primary)
+                    .frame(width: 24)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textMuted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .frame(minHeight: 46)
+            .background(
+                highlighted ? themeStore.palette.primaryLight.opacity(0.75) : SemanticColors.surface,
+                in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                    .stroke(SemanticColors.borderSubtle, lineWidth: 0.7)
+            )
+        }
+        .buttonStyle(HrpPressableButtonStyle())
+        .accessibilityIdentifier(id)
+    }
+}
+
+private struct ThemePickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(HrpPalette.all) { palette in
+                        let selected = palette.id == themeStore.selectedThemeId
+                        Button {
+                            HapticsManager.selection()
+                            themeStore.selectTheme(palette.id)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .fill(palette.primary)
+                                    .frame(width: 26, height: 26)
+                                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(palette.name)
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(selected ? palette.primaryDark : SemanticColors.textPrimary)
+                                    Text(palette.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(SemanticColors.textSecondary)
+                                }
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(palette.primary)
+                                }
+                            }
+                            .padding(12)
+                            .frame(minHeight: 54)
+                            .background(
+                                selected ? palette.primaryLight : SemanticColors.surface,
+                                in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                    .stroke(selected ? palette.primary : SemanticColors.borderSubtle, lineWidth: selected ? 1.4 : 0.7)
+                            )
+                        }
+                        .buttonStyle(HrpPressableButtonStyle())
+                    }
+                }
+                .padding(16)
+            }
+            .background(themeStore.palette.background)
+            .navigationTitle("Chủ đề màu sắc")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Xong") { dismiss() }
+                }
+            }
+        }
+        .hrpSheetPresentation(detents: [.medium])
+    }
+}
