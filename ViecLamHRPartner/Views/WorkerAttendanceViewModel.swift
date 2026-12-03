@@ -37,6 +37,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
     @Published var previewPhotoError: String? = nil
     @Published var previewPhotoExpired: Bool = false
 
+    private(set) var activePunchTask: Task<Void, Never>? = nil
     private var pendingPunchTypeForCapture: String = "CHECK_IN"
     private var pendingEntryIdForCapture: String? = nil
     private var pendingPairedCheckinIdForCapture: String? = nil
@@ -252,7 +253,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
         }
 
         if !ctx.photoRequired {
-            Task {
+            activePunchTask = Task {
                 await executePunch(
                     punchType: punchType,
                     entryId: entryId,
@@ -262,7 +263,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
                 )
             }
         } else if let directPhotoForTest {
-            Task {
+            activePunchTask = Task {
                 await executePunch(
                     punchType: punchType,
                     entryId: entryId,
@@ -313,7 +314,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
         punchStatusLabel = "Đang gửi chấm công…"
         punchError = nil
         showOpenAppSettingsButton = false
-        Task {
+        activePunchTask = Task {
             defer { punching = false }
             await submitPunchRequest(pending, preservedPhotoBytes: pending.photoJpegBytes)
         }
@@ -321,7 +322,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
 
     func retryFreshGpsWithKeptPhoto() {
         guard !punching, let keptPhoto = pendingCapturedPhotoBytes else { return }
-        Task {
+        activePunchTask = Task {
             await executePunch(
                 punchType: pendingPunchTypeForCapture,
                 entryId: pendingEntryIdForCapture,

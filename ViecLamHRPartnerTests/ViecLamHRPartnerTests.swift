@@ -410,7 +410,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         await vm.loadAll()
         let fakePhoto = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9])
         vm.beginPunchFlow(directPhotoForTest: fakePhoto)
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await vm.activePunchTask?.value
 
         // 400 OUT_OF_RADIUS: MUST NOT keep pendingRetryPunch, MUST keep photo for "Lấy lại GPS & gửi"
         XCTAssertNil(vm.pendingRetryPunch)
@@ -418,19 +418,19 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         // Retry GPS & send -> hits 400 GPS_STALE -> MUST NOT keep pendingRetryPunch, MUST still keep photo
         vm.retryFreshGpsWithKeptPhoto()
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await vm.activePunchTask?.value
         XCTAssertNil(vm.pendingRetryPunch)
         XCTAssertEqual(vm.pendingCapturedPhotoBytes, fakePhoto)
 
         // Retry GPS & send -> hits 503 COMMIT_INDETERMINATE -> MUST keep pendingRetryPunch with req-3
         vm.retryFreshGpsWithKeptPhoto()
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await vm.activePunchTask?.value
         XCTAssertEqual(vm.pendingRetryPunch?.clientRequestId, "req-3")
         XCTAssertNil(vm.pendingCapturedPhotoBytes)
 
         // Retry same request -> succeeds with replayed == true
         vm.retrySameRequest()
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await vm.activePunchTask?.value
         XCTAssertEqual(vm.punchResult?.replayed, true)
         XCTAssertNil(vm.pendingRetryPunch)
     }
@@ -505,7 +505,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(contextLoads, 2)
         XCTAssertTrue(vm.canPunchIn)
         vm.beginPunchFlow()
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await vm.activePunchTask?.value
         XCTAssertNil(vm.pendingRetryPunch)
         XCTAssertGreaterThanOrEqual(contextLoads, 3)
     }
