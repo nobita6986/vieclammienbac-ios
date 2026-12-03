@@ -382,6 +382,9 @@ final class ViecLamHRPartnerTests: XCTestCase {
                     return (400, [:], Data(#"{"code":"WORKER_ATTENDANCE_OUT_OF_RADIUS"}"#.utf8))
                 }
                 if punchCall == 2 {
+                    return (400, [:], Data(#"{"code":"WORKER_ATTENDANCE_GPS_STALE"}"#.utf8))
+                }
+                if punchCall == 3 {
                     return (503, [:], Data(#"{"code":"WORKER_ATTENDANCE_COMMIT_INDETERMINATE"}"#.utf8))
                 }
                 let ok: [String: Any] = [
@@ -413,10 +416,16 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertNil(vm.pendingRetryPunch)
         XCTAssertEqual(vm.pendingCapturedPhotoBytes, fakePhoto)
 
-        // Retry GPS & send -> hits 503 COMMIT_INDETERMINATE -> MUST keep pendingRetryPunch with req-2
+        // Retry GPS & send -> hits 400 GPS_STALE -> MUST NOT keep pendingRetryPunch, MUST still keep photo
         vm.retryFreshGpsWithKeptPhoto()
         try await Task.sleep(nanoseconds: 150_000_000)
-        XCTAssertEqual(vm.pendingRetryPunch?.clientRequestId, "req-2")
+        XCTAssertNil(vm.pendingRetryPunch)
+        XCTAssertEqual(vm.pendingCapturedPhotoBytes, fakePhoto)
+
+        // Retry GPS & send -> hits 503 COMMIT_INDETERMINATE -> MUST keep pendingRetryPunch with req-3
+        vm.retryFreshGpsWithKeptPhoto()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(vm.pendingRetryPunch?.clientRequestId, "req-3")
         XCTAssertNil(vm.pendingCapturedPhotoBytes)
 
         // Retry same request -> succeeds with replayed == true
@@ -475,6 +484,9 @@ final class ViecLamHRPartnerTests: XCTestCase {
             if path == "/api/worker/attendance/history" {
                 return (200, [:], Data(#"{"items":[],"has_more":false}"#.utf8))
             }
+            if path == "/api/worker/attendance/punch" {
+                return (409, [:], Data(#"{"code":"WORKER_ATTENDANCE_CONFLICT"}"#.utf8))
+            }
             return (404, [:], Data())
         }
 
@@ -487,12 +499,63 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(vm.attContext?.staleOpenShift?.status, "PROJECT_CHANGED_MID_SHIFT")
         XCTAssertFalse(vm.canPunchOut)
         XCTAssertEqual(vm.blockedReasonLabel, "Không thể chấm công do đã đổi dự án")
+
+        // Simulate 409 punch on a fresh open-shift context -> clears pendingRetryPunch and auto-reloads context
+        await vm.loadAll()
+        XCTAssertEqual(contextLoads, 2)
+        XCTAssertTrue(vm.canPunchIn)
+        vm.beginPunchFlow()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertNil(vm.pendingRetryPunch)
+        XCTAssertGreaterThanOrEqual(contextLoads, 3)
     }
 
     // 7. EXPIRED / 410 photo rule, week strip & JPEG preparation
     @MainActor
     func testExpiredPhoto410AndWeekStripAndJpegPrep() async throws {
+        let historyJson: [String: Any] = [
+            "items": [
+                [
+                    "event_id": "ev-old",
+                    "checkout_event_id": NSNull(),
+                    "project": "Compal",
+                    "recorded_at": "2026-10-01T01:00:00Z",
+                    "checkout_at": NSNull(),
+                    "checkin_photo_state": "EXPIRED",
+                    "checkout_photo_state": "NONE",
+                    "status": "MISSING_CHECKOUT"
+                ],
+                [
+                    "event_id": "ev-today",
+                    "checkout_event_id": "ev-today-out",
+                    "project": "Compal",
+                    "recorded_at": "2026-12-03T01:00:00Z",
+                    "checkout_at": "2026-12-03T10:00:00Z",
+                    "checkin_photo_state": "AVAILABLE",
+                    "checkout_photo_state": "AVAILABLE",
+                    "status": "COMPLETED"
+                ]
+            ],
+            "has_more": false
+        ]
         MockURLProtocol.handler = { req in
+            if req.url?.path == "/api/worker/attendance/context" {
+                let ctx: [String: Any] = [
+                    "worker_account_id": "w1",
+                    "server_now": "2026-12-03T10:00:00Z",
+                    "today_vn": "2026-12-03",
+                    "eligible_episodes": [],
+                    "selection_required": false,
+                    "ineligible_episodes": [],
+                    "h_max_hours": 16,
+                    "photo_required": true,
+                    "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: ctx))
+            }
+            if req.url?.path == "/api/worker/attendance/history" {
+                return (200, [:], try JSONSerialization.data(withJSONObject: historyJson))
+            }
             if req.url?.path == "/api/worker/attendance/photos/ev-410" {
                 return (410, [:], Data(#"{"code":"WORKER_ATTENDANCE_PHOTO_EXPIRED"}"#.utf8))
             }
@@ -503,6 +566,17 @@ final class ViecLamHRPartnerTests: XCTestCase {
             workerService: WorkerPortalService(httpClient: makeMockClient()),
             locationProvider: MockLocationProvider()
         )
+        await vm.loadAll(prefetchGps: false)
+        // Default "Tất cả" shows all shifts; selecting a date filters to that day
+        XCTAssertEqual(vm.displayedHistoryItems.count, 2)
+        XCTAssertEqual(vm.displayedHistoryItems.first?.checkinPhotoState, "EXPIRED")
+        XCTAssertFalse(MockURLProtocol.capturedRequests.contains { $0.url.path.contains("/photos/") })
+
+        vm.selectedHistoryDateIso = "2026-12-03"
+        XCTAssertEqual(vm.displayedHistoryItems.map(\.eventId), ["ev-today"])
+        vm.selectedHistoryDateIso = nil
+        XCTAssertEqual(vm.displayedHistoryItems.count, 2)
+
         vm.openPhotoPreview(eventId: "ev-410")
         try await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertTrue(vm.previewPhotoExpired)
