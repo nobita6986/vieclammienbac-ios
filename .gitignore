@@ -1,0 +1,25 @@
+# Xcode / XcodeGen
+*.xcodeproj
+*.xcworkspace
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS / Windows
+.DS_Store
+Thumbs.db
+
+# CodeGraph local index
+.codegraph/
+
+# Environment / secrets
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.p8
