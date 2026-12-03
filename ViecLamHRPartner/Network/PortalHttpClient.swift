@@ -196,7 +196,7 @@ struct PortalApiError: Error, Equatable {
 }
 
 final class PortalHttpClient {
-    private static let logger = Logger(subsystem: "vn.com.vieclammienbac.app", category: "PortalHttp")
+    private static let logger = Logger(subsystem: "vn.hrp.jobs", category: "PortalHttp")
 
     let normalizedBaseUrl: String
     let origin: String

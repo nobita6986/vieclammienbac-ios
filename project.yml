@@ -1,6 +1,6 @@
 name: ViecLamHRPartner
 options:
-  bundleIdPrefix: vn.com.vieclammienbac
+  bundleIdPrefix: vn.hrp
   deploymentTarget:
     iOS: "16.0"
   xcodeVersion: "15.0"
@@ -36,7 +36,7 @@ targets:
       base:
         PRODUCT_NAME: ViecLamHRPartner
         PRODUCT_MODULE_NAME: ViecLamHRPartner
-        PRODUCT_BUNDLE_IDENTIFIER: vn.com.vieclammienbac.app
+        PRODUCT_BUNDLE_IDENTIFIER: vn.hrp.jobs
         INFOPLIST_FILE: ViecLamHRPartner/Info.plist
         APP_DISPLAY_NAME: "Việc làm HRPartner"
         DEFAULT_SERVER_HOST: "hrpartner.vn"
@@ -93,7 +93,7 @@ targets:
       - target: ViecLamHRPartner
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: vn.com.vieclammienbac.app.tests
+        PRODUCT_BUNDLE_IDENTIFIER: vn.hrp.jobs.tests
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/ViecLamHRPartner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ViecLamHRPartner"
         BUNDLE_LOADER: "$(TEST_HOST)"
         GENERATE_INFOPLIST_FILE: YES

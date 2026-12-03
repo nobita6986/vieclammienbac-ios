@@ -12,7 +12,7 @@ final class SecurityKeychainBacking: KeychainBacking {
     private let account: String
 
     init(
-        service: String = "vn.com.vieclammienbac.app.portal",
+        service: String = "vn.hrp.jobs.portal",
         account: String = "host_scoped_cookie_store_v1"
     ) {
         self.service = service

@@ -577,8 +577,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         vm.selectedHistoryDateIso = nil
         XCTAssertEqual(vm.displayedHistoryItems.count, 2)
 
-        vm.openPhotoPreview(eventId: "ev-410")
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await vm.loadPhotoPreview(eventId: "ev-410")
         XCTAssertTrue(vm.previewPhotoExpired)
         XCTAssertEqual(vm.previewPhotoError, "Ảnh chấm công chỉ hiển thị trong 60 ngày.")
 

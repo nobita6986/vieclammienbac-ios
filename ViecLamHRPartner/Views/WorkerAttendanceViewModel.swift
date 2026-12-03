@@ -354,31 +354,34 @@ final class WorkerAttendanceViewModel: ObservableObject {
     }
 
     func openPhotoPreview(eventId: String) {
+        Task {
+            await loadPhotoPreview(eventId: eventId)
+        }
+    }
+
+    func loadPhotoPreview(eventId: String) async {
         previewPhotoEventId = eventId
         previewPhotoData = nil
         previewPhotoError = nil
         previewPhotoExpired = false
         previewPhotoLoading = true
-
-        Task {
-            defer { previewPhotoLoading = false }
-            do {
-                previewPhotoData = try await workerService.fetchAttendancePhoto(eventId: eventId)
-            } catch let err as PortalApiError {
-                if err.isSessionExpired {
-                    previewPhotoEventId = nil
-                    onSessionExpired()
-                    return
-                }
-                if err.isExpiredPhoto {
-                    previewPhotoExpired = true
-                    previewPhotoError = WorkerPortalService.expiredPhotoNotice
-                } else {
-                    previewPhotoError = err.message
-                }
-            } catch {
-                previewPhotoError = "Không tải được ảnh chấm công."
+        defer { previewPhotoLoading = false }
+        do {
+            previewPhotoData = try await workerService.fetchAttendancePhoto(eventId: eventId)
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                previewPhotoEventId = nil
+                onSessionExpired()
+                return
             }
+            if err.isExpiredPhoto {
+                previewPhotoExpired = true
+                previewPhotoError = WorkerPortalService.expiredPhotoNotice
+            } else {
+                previewPhotoError = err.message
+            }
+        } catch {
+            previewPhotoError = "Không tải được ảnh chấm công."
         }
     }
 
