@@ -826,7 +826,7 @@ private struct AttendanceShiftHistoryCard: View {
                         .foregroundStyle(SemanticColors.textSecondary)
                     Text(checkoutTime)
                         .font(.subheadline.weight(.bold).monospacedDigit())
-                        .foregroundStyle(shift.checkoutAt != null ? SemanticColors.textPrimary : SemanticColors.textMuted)
+                        .foregroundStyle(shift.checkoutAt != nil ? SemanticColors.textPrimary : SemanticColors.textMuted)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)

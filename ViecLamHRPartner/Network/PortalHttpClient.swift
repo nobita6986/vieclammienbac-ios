@@ -93,8 +93,8 @@ struct PortalApiError: Error, Equatable {
         let field = (json?["field"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             ?? (nested?["field"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
 
-        let retryFromHeader = retryAfterHeader?.trimmingCharacters(in: .whitespacesAndNewlines)
-            .flatMap(Int.init)
+        let retryFromHeader = retryAfterHeader
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             .flatMap { $0 > 0 ? $0 : nil }
         let retryFromBody = (json?["retry_after_seconds"] as? Int).flatMap { $0 > 0 ? $0 : nil }
         let retryAfter = retryFromHeader ?? retryFromBody
