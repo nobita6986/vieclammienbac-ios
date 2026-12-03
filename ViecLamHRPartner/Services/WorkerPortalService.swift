@@ -156,7 +156,9 @@ final class WorkerPortalService {
                 projectId: (s["project_id"] as? String) ?? "",
                 shiftBusinessDate: (s["shift_business_date"] as? String) ?? "",
                 recordedAt: (s["recorded_at"] as? String) ?? "",
-                status: (s["status"] as? String) ?? "MISSING_CHECKOUT"
+                status: (s["status"] as? String) ?? "MISSING_CHECKOUT",
+                currentEntryProjectId: (s["current_entry_project_id"] as? String)?.nilIfEmpty,
+                projectChangedMidShift: (s["project_changed_mid_shift"] as? Bool) ?? false
             )
         }
 

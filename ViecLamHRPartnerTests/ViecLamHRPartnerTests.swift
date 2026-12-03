@@ -627,4 +627,229 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertTrue(line.contains("endpoint=/api/worker/attendance/punch"))
         XCTAssertTrue(line.contains("status=400"))
     }
+
+    // 9. Mid-shift project switch (<16h): unlocks CHECK_IN on new project, hides raw project_id, maps history badge
+    @MainActor
+    func testWorkerAttendanceMidShiftProjectSwitchOpensNewProjectCheckInAndHidesRawProjectId() async throws {
+        let entryUuid = "11111111-2222-4333-8444-555555555555"
+        let alphaCheckinUuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        let betaCheckinUuid = "ffffffff-1111-4222-8333-444444444444"
+        var punchedNewProject = false
+
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/attendance/context" {
+                let ctx: [String: Any] = if !punchedNewProject {
+                    [
+                        "ok": true,
+                        "today_vn": "2026-12-03",
+                        "open_shift": NSNull(),
+                        "server_now": "2026-12-03T07:59:30.987Z",
+                        "stale_open_shift": [
+                            "status": "PROJECT_CHANGED_MID_SHIFT",
+                            "entry_id": entryUuid,
+                            "event_id": alphaCheckinUuid,
+                            "project_id": "prj_dot2_alpha",
+                            "recorded_at": "2026-12-03T07:59:30.964Z",
+                            "shift_business_date": "2026-12-03",
+                            "current_entry_project_id": "prj_dot2_beta",
+                            "project_changed_mid_shift": true
+                        ],
+                        "eligible_episodes": [[
+                            "entry_id": entryUuid,
+                            "location": [
+                                "address": "HCMC Site",
+                                "latitude": 10.776889,
+                                "longitude": 106.700806,
+                                "confirmed_at": "2026-12-03T07:59:25.616Z",
+                                "radius_meters": 200
+                            ],
+                            "project_id": "prj_dot2_beta",
+                            "employee_code": "hrp-2026-200901",
+                            "first_work_date": "2026-12-02",
+                            "project_version": 3,
+                            "project_display_name": "Dự Án Beta (HCMC)"
+                        ]],
+                        "worker_account_id": "wa-switch-1",
+                        "selection_required": false,
+                        "ineligible_episodes": [],
+                        "h_max_hours": 16,
+                        "photo_required": true,
+                        "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                    ]
+                } else {
+                    [
+                        "ok": true,
+                        "today_vn": "2026-12-03",
+                        "open_shift": [
+                            "entry_id": entryUuid,
+                            "event_id": betaCheckinUuid,
+                            "project_id": "prj_dot2_beta",
+                            "recorded_at": "2026-12-03T08:01:00.000Z",
+                            "checkout_allowed": true,
+                            "shift_business_date": "2026-12-03",
+                            "current_entry_project_id": "prj_dot2_beta",
+                            "project_changed_mid_shift": false
+                        ],
+                        "server_now": "2026-12-03T08:01:00.100Z",
+                        "stale_open_shift": NSNull(),
+                        "eligible_episodes": [[
+                            "entry_id": entryUuid,
+                            "location": [
+                                "address": "HCMC Site",
+                                "latitude": 10.776889,
+                                "longitude": 106.700806,
+                                "confirmed_at": "2026-12-03T07:59:25.616Z",
+                                "radius_meters": 200
+                            ],
+                            "project_id": "prj_dot2_beta",
+                            "employee_code": "hrp-2026-200901",
+                            "first_work_date": "2026-12-02",
+                            "project_version": 3,
+                            "project_display_name": "Dự Án Beta (HCMC)"
+                        ]],
+                        "worker_account_id": "wa-switch-1",
+                        "selection_required": false,
+                        "ineligible_episodes": [],
+                        "h_max_hours": 16,
+                        "photo_required": true,
+                        "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                    ]
+                }
+                return (200, [:], try JSONSerialization.data(withJSONObject: ctx))
+            }
+            if path == "/api/worker/attendance/history" {
+                let hist: [String: Any] = if !punchedNewProject {
+                    [
+                        "ok": true,
+                        "has_more": false,
+                        "items": [[
+                            "event_id": alphaCheckinUuid,
+                            "checkout_event_id": NSNull(),
+                            "project": "Dự Án Alpha (Hanoi)",
+                            "recorded_at": "2026-12-03T07:59:30.964Z",
+                            "checkout_at": NSNull(),
+                            "checkin_photo_state": "AVAILABLE",
+                            "checkout_photo_state": "NONE",
+                            "status": "PROJECT_CHANGED_MID_SHIFT"
+                        ]]
+                    ]
+                } else {
+                    [
+                        "ok": true,
+                        "has_more": false,
+                        "items": [
+                            [
+                                "event_id": betaCheckinUuid,
+                                "checkout_event_id": NSNull(),
+                                "project": "Dự Án Beta (HCMC)",
+                                "recorded_at": "2026-12-03T08:01:00.000Z",
+                                "checkout_at": NSNull(),
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "NONE",
+                                "status": "OPEN"
+                            ],
+                            [
+                                "event_id": alphaCheckinUuid,
+                                "checkout_event_id": NSNull(),
+                                "project": "Dự Án Alpha (Hanoi)",
+                                "recorded_at": "2026-12-03T07:59:30.964Z",
+                                "checkout_at": NSNull(),
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "NONE",
+                                "status": "PROJECT_CHANGED_MID_SHIFT"
+                            ]
+                        ]
+                    ]
+                }
+                return (200, [:], try JSONSerialization.data(withJSONObject: hist))
+            }
+            if path == "/api/worker/attendance/punch" && req.httpMethod == "POST" {
+                punchedNewProject = true
+                let ok: [String: Any] = [
+                    "ok": true,
+                    "event_id": betaCheckinUuid,
+                    "punch_type": "CHECK_IN",
+                    "recorded_at": "2026-12-03T08:01:00.000Z",
+                    "replayed": false
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: ok))
+            }
+            return (404, [:], Data())
+        }
+
+        let vm = WorkerAttendanceViewModel(
+            workerService: WorkerPortalService(httpClient: makeMockClient()),
+            locationProvider: MockLocationProvider()
+        )
+        await vm.loadAll()
+
+        let ctx = try XCTUnwrap(vm.attContext)
+        let stale = try XCTUnwrap(ctx.staleOpenShift)
+        XCTAssertNil(ctx.openShift)
+        XCTAssertEqual(stale.status, "PROJECT_CHANGED_MID_SHIFT")
+        XCTAssertEqual(stale.currentEntryProjectId, "prj_dot2_beta")
+        XCTAssertTrue(stale.projectChangedMidShift)
+        XCTAssertTrue(vm.canPunchIn)
+        XCTAssertFalse(vm.canPunchOut)
+        XCTAssertNil(vm.blockedReasonLabel)
+        XCTAssertEqual(vm.selectedEntryId, entryUuid)
+        XCTAssertEqual(ctx.eligibleEpisodes.first?.projectDisplayName, "Dự Án Beta (HCMC)")
+
+        // Resolves Alpha name via history event_id and never exposes raw prj_dot2_alpha
+        let bannerText = WorkerFormatters.formatStaleOpenShiftBannerText(
+            stale: stale,
+            context: ctx,
+            historyItems: vm.historyItems
+        )
+        XCTAssertEqual(
+            bannerText,
+            "Ca ngày 03/12/2026 (Dự Án Alpha (Hanoi)) chưa có lượt Ra (Đã đổi dự án giữa ca)."
+        )
+        XCTAssertFalse(bannerText.contains("prj_dot2_alpha"))
+
+        // If history has no matching project name, omits project parenthetical instead of leaking raw project_id
+        let fallbackBanner = WorkerFormatters.formatStaleOpenShiftBannerText(
+            stale: stale,
+            context: ctx,
+            historyItems: []
+        )
+        XCTAssertEqual(
+            fallbackBanner,
+            "Ca ngày 03/12/2026 chưa có lượt Ra (Đã đổi dự án giữa ca)."
+        )
+        XCTAssertFalse(fallbackBanner.contains("prj_dot2_alpha"))
+
+        // History badge labels
+        XCTAssertEqual(WorkerFormatters.formatAttendanceHistoryStatusVi("PROJECT_CHANGED_MID_SHIFT"), "Đổi dự án giữa ca")
+        XCTAssertEqual(WorkerFormatters.formatAttendanceHistoryStatusVi("MISSING_CHECKOUT"), "Thiếu lượt Ra")
+        XCTAssertEqual(WorkerFormatters.formatAttendanceHistoryStatusVi("OPEN"), "Đang trong ca")
+        XCTAssertEqual(WorkerFormatters.formatAttendanceHistoryStatusVi("COMPLETED"), "Đủ lượt")
+
+        // Tap CHẤM CÔNG -> sends CHECK_IN with paired_checkin_id: null at Beta, then reloads OPEN shift + switched history
+        let fakePhoto = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9])
+        vm.beginPunchFlow(directPhotoForTest: fakePhoto)
+        await vm.activePunchTask?.value
+
+        XCTAssertTrue(punchedNewProject)
+        let punchReq = try XCTUnwrap(
+            MockURLProtocol.capturedRequests.last(where: { $0.method == "POST" && $0.url.path == "/api/worker/attendance/punch" })
+        )
+        let bodyData = try XCTUnwrap(punchReq.bodyData)
+        let headerMarker = Data("name=\"metadata\"\r\nContent-Type: application/json; charset=utf-8\r\n\r\n".utf8)
+        let endMarker = Data("\r\n--Boundary-".utf8)
+        let headerRange = try XCTUnwrap(bodyData.range(of: headerMarker))
+        let endRange = try XCTUnwrap(bodyData.range(of: endMarker, options: [], in: headerRange.upperBound..<bodyData.endIndex))
+        let metadataSlice = bodyData.subdata(in: headerRange.upperBound..<endRange.lowerBound)
+        let meta = try XCTUnwrap(try JSONSerialization.jsonObject(with: metadataSlice) as? [String: Any])
+        XCTAssertEqual(meta["punch_type"] as? String, "CHECK_IN")
+        XCTAssertEqual(meta["entry_id"] as? String, entryUuid)
+        XCTAssertTrue(meta["paired_checkin_id"] is NSNull)
+
+        XCTAssertEqual(vm.punchResult?.punchType, "CHECK_IN")
+        XCTAssertEqual(vm.attContext?.openShift?.eventId, betaCheckinUuid)
+        XCTAssertTrue(vm.canPunchOut)
+        XCTAssertNil(vm.attContext?.staleOpenShift)
+        XCTAssertEqual(vm.historyItems.map(\.status), ["OPEN", "PROJECT_CHANGED_MID_SHIFT"])
+    }
 }

@@ -492,10 +492,11 @@ struct WorkerAttendanceView: View {
 
     @ViewBuilder
     private func openShiftSection(ctx: WorkerAttendanceContext, openShift: AttendanceOpenShift) -> some View {
-        let projectName = projectNameMap(ctx)[openShift.projectId] ?? openShift.projectId
+        let projectName = projectNameMap(ctx)[openShift.projectId]
+            ?? viewModel.historyItems.first(where: { $0.eventId == openShift.eventId })?.project.nilIfEmpty
         if openShift.projectChangedMidShift || !openShift.checkoutAllowed {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Đang có ca mở (\(projectName))")
+                Text(projectName.map { "Đang có ca mở (\($0))" } ?? "Đang có ca mở")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(SemanticColors.warningText)
                 Text("Ca ngày \(AttendanceDateUtils.formatIsoDateVi(openShift.shiftBusinessDate)) · Đã vào lúc: \(AttendanceDateUtils.formatTimestampVi(openShift.recordedAt))")
@@ -575,20 +576,15 @@ struct WorkerAttendanceView: View {
     }
 
     private func staleShiftBanner(ctx: WorkerAttendanceContext, stale: AttendanceStaleOpenShift) -> some View {
-        let proj = projectNameMap(ctx)[stale.projectId] ?? stale.projectId
-        let reasonLabel: String
-        switch stale.status.uppercased() {
-        case "PROJECT_CHANGED_MID_SHIFT":
-            reasonLabel = "Đã đổi dự án giữa ca"
-        case "MISSING_CHECKOUT":
-            reasonLabel = "Thiếu lượt Ra"
-        default:
-            reasonLabel = "Chưa ghi giờ ra"
-        }
+        let bannerText = WorkerFormatters.formatStaleOpenShiftBannerText(
+            stale: stale,
+            context: ctx,
+            historyItems: viewModel.historyItems
+        )
         return HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(SemanticColors.warningText)
-            Text("Ca ngày \(AttendanceDateUtils.formatIsoDateVi(stale.shiftBusinessDate)) (\(proj)) chưa có lượt Ra (\(reasonLabel)).")
+            Text(bannerText)
                 .font(.caption2)
                 .foregroundStyle(SemanticColors.warningText)
         }
@@ -770,13 +766,17 @@ private struct AttendanceShiftHistoryCard: View {
     @EnvironmentObject private var themeStore: ThemeStore
 
     private var badgeStyle: (label: String, bg: Color, fg: Color) {
-        switch shift.status {
+        let normalized = shift.status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let label = WorkerFormatters.formatAttendanceHistoryStatusVi(normalized)
+        switch normalized {
         case "COMPLETED":
-            return ("Đủ lượt", SemanticColors.successBg, SemanticColors.successText)
+            return (label, SemanticColors.successBg, SemanticColors.successText)
         case "OPEN":
-            return ("Đang trong ca", SemanticColors.infoBg, SemanticColors.infoText)
+            return (label, SemanticColors.infoBg, SemanticColors.infoText)
+        case "PROJECT_CHANGED_MID_SHIFT":
+            return (label, SemanticColors.warningBg, SemanticColors.warningText)
         default:
-            return ("Thiếu lượt Ra", SemanticColors.warningBg, SemanticColors.warningText)
+            return (label, SemanticColors.warningBg, SemanticColors.warningText)
         }
     }
 

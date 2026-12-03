@@ -125,6 +125,28 @@ struct AttendanceStaleOpenShift: Equatable {
     let shiftBusinessDate: String
     let recordedAt: String
     let status: String
+    let currentEntryProjectId: String?
+    let projectChangedMidShift: Bool
+
+    init(
+        eventId: String,
+        entryId: String,
+        projectId: String,
+        shiftBusinessDate: String,
+        recordedAt: String,
+        status: String,
+        currentEntryProjectId: String? = nil,
+        projectChangedMidShift: Bool = false
+    ) {
+        self.eventId = eventId
+        self.entryId = entryId
+        self.projectId = projectId
+        self.shiftBusinessDate = shiftBusinessDate
+        self.recordedAt = recordedAt
+        self.status = status
+        self.currentEntryProjectId = currentEntryProjectId
+        self.projectChangedMidShift = projectChangedMidShift
+    }
 }
 
 struct AttendanceGpsPolicy: Equatable {
@@ -224,6 +246,58 @@ enum WorkerFormatters {
         default:
             return "Chưa đủ điều kiện chấm công"
         }
+    }
+
+    static func formatAttendanceHistoryStatusVi(_ status: String) -> String {
+        switch status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "COMPLETED":
+            return "Đủ lượt"
+        case "OPEN":
+            return "Đang trong ca"
+        case "PROJECT_CHANGED_MID_SHIFT":
+            return "Đổi dự án giữa ca"
+        default:
+            return "Thiếu lượt Ra"
+        }
+    }
+
+    static func resolveStaleProjectName(
+        stale: AttendanceStaleOpenShift,
+        context: WorkerAttendanceContext,
+        historyItems: [WorkerAttendanceHistoryItem]
+    ) -> String? {
+        if let eligible = context.eligibleEpisodes.first(where: { $0.projectId == stale.projectId }),
+           let name = eligible.projectDisplayName.nilIfEmpty {
+            return name
+        }
+        if let ineligible = context.ineligibleEpisodes.first(where: { $0.projectId == stale.projectId }),
+           let name = ineligible.projectDisplayName.nilIfEmpty {
+            return name
+        }
+        return historyItems.first(where: { $0.eventId == stale.eventId })?.project.nilIfEmpty
+    }
+
+    static func formatStaleOpenShiftBannerText(
+        stale: AttendanceStaleOpenShift,
+        context: WorkerAttendanceContext,
+        historyItems: [WorkerAttendanceHistoryItem]
+    ) -> String {
+        let projectSuffix = resolveStaleProjectName(
+            stale: stale,
+            context: context,
+            historyItems: historyItems
+        ).map { " (\($0))" } ?? ""
+
+        let staleStatusLabel: String
+        switch stale.status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "PROJECT_CHANGED_MID_SHIFT":
+            staleStatusLabel = "Đã đổi dự án giữa ca"
+        case "MISSING_CHECKOUT":
+            staleStatusLabel = "Thiếu lượt Ra"
+        default:
+            staleStatusLabel = "Chưa ghi giờ ra"
+        }
+        return "Ca ngày \(AttendanceDateUtils.formatIsoDateVi(stale.shiftBusinessDate))\(projectSuffix) chưa có lượt Ra (\(staleStatusLabel))."
     }
 }
 
