@@ -173,10 +173,18 @@ jobs:
           security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
           security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Apple Distribution|iPhone Distribution/ {print $2; exit}')
+          if [ -z "$SIGNING_IDENTITY" ]; then
+            echo "Error: No Apple Distribution or iPhone Distribution signing identity found in keychain." >&2
+            exit 1
+          fi
 
           security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$PROFILE_PLIST")
           TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print TeamIdentifier:0" "$PROFILE_PLIST")
           APP_ID=$(/usr/libexec/PlistBuddy -c "Print Entitlements:application-identifier" "$PROFILE_PLIST")
           BUNDLE_ID="${APP_ID#${TEAM_ID}.}"
@@ -187,23 +195,25 @@ jobs:
           ARCHIVE_PATH="$RUNNER_TEMP/ViecLamHRPartner.xcarchive"
           EXPORT_DIR="$RUNNER_TEMP/export"
           EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
-          cat > "$EXPORT_PLIST" <<EOF
+          cat <<EOF | sed 's/^          //' > "$EXPORT_PLIST"
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
               <key>method</key>
-              <string>app-store</string>
+              <string>app-store-connect</string>
               <key>teamID</key>
               <string>${TEAM_ID}</string>
               <key>signingStyle</key>
               <string>manual</string>
+              <key>signingCertificate</key>
+              <string>${SIGNING_IDENTITY}</string>
               <key>uploadSymbols</key>
               <true/>
               <key>provisioningProfiles</key>
               <dict>
                   <key>${BUNDLE_ID}</key>
-                  <string>${PROFILE_UUID}</string>
+                  <string>${PROFILE_NAME}</string>
               </dict>
           </dict>
           </plist>
@@ -220,19 +230,60 @@ jobs:
             CURRENT_PROJECT_VERSION="$BUILD_NUM" \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID"
+            CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            PROVISIONING_PROFILE="$PROFILE_UUID"
 
           xcodebuild -exportArchive \
             -archivePath "$ARCHIVE_PATH" \
             -exportOptionsPlist "$EXPORT_PLIST" \
             -exportPath "$EXPORT_DIR"
 
-          if [ "${{ inputs.upload_to_testflight }}" = "true" ]; then
-            FOUND_IPA=$(find "$EXPORT_DIR" -name "*.ipa" | head -n 1)
+          FOUND_IPA=$(find "$EXPORT_DIR" -name "*.ipa" | head -n 1)
+          if [ -z "$FOUND_IPA" ]; then
+            echo "Error: No exported .ipa found in $EXPORT_DIR" >&2
+            exit 1
+          fi
+          mkdir -p build/ipa
+          cp "$FOUND_IPA" "build/ipa/${RAW_TAG}-${SCHEME_NAME}.ipa"
+
+          if [ "${{ inputs.upload_to_testflight }}" != "false" ]; then
             mkdir -p "$HOME/.appstoreconnect/private_keys"
             KEY_FILE="$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
             echo "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$KEY_FILE"
             chmod 600 "$KEY_FILE"
-            xcrun altool --upload-app --type ios -f "$FOUND_IPA" --apiKey "$APP_STORE_CONNECT_API_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID" --verbose
+            UPLOAD_OK=false
+            for attempt in 1 2 3; do
+              echo "Uploading $FOUND_IPA to TestFlight (attempt $attempt/3)..."
+              if xcrun altool --upload-app --type ios -f "$FOUND_IPA" --apiKey "$APP_STORE_CONNECT_API_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID" --verbose; then
+                UPLOAD_OK=true
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                sleep 15
+              fi
+            done
+            if [ "$UPLOAD_OK" != "true" ]; then
+              echo "Error: TestFlight upload failed after 3 attempts." >&2
+              exit 1
+            fi
+          fi
+
+      - name: Upload signed IPA artifact
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ViecLamHRPartner-ipa
+          path: build/ipa/*.ipa
+          retention-days: 14
+
+      - name: Cleanup signing artifacts
+        if: always()
+        run: |
+          if [ -n "${RUNNER_TEMP:-}" ] && [ -f "$RUNNER_TEMP/vlmb-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/vlmb-signing.keychain-db" || true
+          fi
+          rm -f "${RUNNER_TEMP:-/tmp}/vlmb-signing.keychain-db" "${RUNNER_TEMP:-/tmp}/dist_cert.p12"
+          if [ -n "${APP_STORE_CONNECT_API_KEY_ID:-}" ]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
           fi
