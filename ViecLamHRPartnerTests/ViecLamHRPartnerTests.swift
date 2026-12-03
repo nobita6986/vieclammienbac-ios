@@ -852,4 +852,29 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertNil(vm.attContext?.staleOpenShift)
         XCTAssertEqual(vm.historyItems.map(\.status), ["OPEN", "PROJECT_CHANGED_MID_SHIFT"])
     }
+
+    // 10. Verify every bottom-tab and attendance SF Symbol resolves to a real UIImage
+    func testAllPortalTabAndAttendanceSfSymbolsExist() {
+        for tab in PortalAppTab.allCases {
+            XCTAssertNotNil(
+                UIImage(systemName: tab.systemImage),
+                "Missing SF Symbol \(tab.systemImage) for tab \(tab.rawValue)"
+            )
+            XCTAssertNotNil(
+                UIImage(systemName: tab.selectedSystemImage),
+                "Missing selected SF Symbol \(tab.selectedSystemImage) for tab \(tab.rawValue)"
+            )
+        }
+        let extraSymbols = [
+            "clock.badge.checkmark",
+            "clock.badge.checkmark.fill",
+            "briefcase.fill",
+            "key.fill",
+            "paintpalette.fill",
+            "rectangle.portrait.and.arrow.right"
+        ]
+        for name in extraSymbols {
+            XCTAssertNotNil(UIImage(systemName: name), "Missing SF Symbol \(name)")
+        }
+    }
 }

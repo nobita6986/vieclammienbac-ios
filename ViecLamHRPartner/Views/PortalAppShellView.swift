@@ -419,7 +419,7 @@ private struct AccountMenuSheet: View {
     private var myWorkItems: [(tab: PortalAppTab, title: String, icon: String, id: String)] {
         if actor.isWorker {
             return [
-                (.workerAttendance, "Chấm công", "calendar.badge.checkmark", "menu_worker_attendance"),
+                (.workerAttendance, "Chấm công", "clock.badge.checkmark.fill", "menu_worker_attendance"),
                 (.workerEpisodes, "Lịch sử làm việc", "clock.arrow.circlepath", "menu_worker_history"),
                 (.workerPayroll, "Bảng lương", "wallet.pass.fill", "menu_worker_payroll"),
                 (.workerProfile, "Hồ sơ NLĐ", "person.text.rectangle.fill", "menu_worker_profile")

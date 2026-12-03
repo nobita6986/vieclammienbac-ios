@@ -210,7 +210,7 @@ struct WorkerAttendanceView: View {
                                     .tint(.white)
                                     .scaleEffect(1.2)
                             } else {
-                                Image(systemName: "calendar.badge.checkmark")
+                                Image(systemName: "clock.badge.checkmark.fill")
                                     .font(.system(size: 30, weight: .bold))
                             }
                             Text("CHẤM CÔNG")

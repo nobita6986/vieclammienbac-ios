@@ -549,7 +549,7 @@ enum PortalEnvironment {
     static var appDisplayVersion: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "APP_DISPLAY_VERSION") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "1.0.11.03122026")
+        return (raw?.isEmpty == false ? raw! : "1.0.12.03122026")
     }
 }
 
