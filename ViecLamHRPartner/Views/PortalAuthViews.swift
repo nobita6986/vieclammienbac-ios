@@ -56,20 +56,51 @@ struct PortalLoginView: View {
                     }
 
                     // Strictly 2 tabs: Người lao động & Vendor / CTV (never HRP)
-                    Picker("Loại tài khoản", selection: $loginMode) {
+                    HStack(spacing: 4) {
                         ForEach(PortalLoginMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
+                            let selected = loginMode == mode
+                            Button {
+                                guard loginMode != mode else { return }
+                                UIApplication.shared.sendAction(
+                                    #selector(UIResponder.resignFirstResponder),
+                                    to: nil,
+                                    from: nil,
+                                    for: nil
+                                )
+                                HapticsManager.selection()
+                                loginMode = mode
+                                identifier = ""
+                                password = ""
+                                identifierError = nil
+                                serverError = nil
+                            } label: {
+                                Text(mode.label)
+                                    .font(.subheadline.weight(selected ? .bold : .medium))
+                                    .foregroundStyle(selected ? SemanticColors.textPrimary : SemanticColors.textSecondary)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .contentShape(Rectangle())
+                                    .background(
+                                        selected
+                                            ? SemanticColors.surface
+                                            : SemanticColors.surfaceMuted.opacity(0.01),
+                                        in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS + 2, style: .continuous)
+                                    )
+                                    .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 3, x: 0, y: 1)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(busy)
+                            .accessibilityIdentifier("login_mode_\(mode.rawValue)")
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .disabled(busy)
-                    .onChange(of: loginMode) { _ in
-                        HapticsManager.selection()
-                        identifier = ""
-                        password = ""
-                        identifierError = nil
-                        serverError = nil
-                    }
+                    .padding(3)
+                    .background(
+                        SemanticColors.surfaceMuted,
+                        in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.7)
+                    )
                     .accessibilityIdentifier("login_mode_toggle")
 
                     VStack(alignment: .leading, spacing: 6) {
