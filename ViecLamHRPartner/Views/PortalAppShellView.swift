@@ -19,6 +19,7 @@ struct PortalAppShellView: View {
     @State private var themePickerOpen: Bool = false
     @State private var toastState: (message: String, style: HrpToastBanner.Style)? = nil
     @State private var sessionExpiredNotice: String? = nil
+    @State private var pendingPostLoginDeepLink: String? = nil
 
     var body: some View {
         Group {
@@ -224,11 +225,17 @@ struct PortalAppShellView: View {
                 authService: authService,
                 sessionExpiredNotice: sessionExpiredNotice,
                 onLoginSuccess: { actor in
+                    let pending = pendingPostLoginDeepLink
+                    pendingPostLoginDeepLink = nil
                     sessionExpiredNotice = nil
                     toastState = nil
                     currentActor = actor
                     sessionEpoch += 1
-                    activeTab = PortalRouteGuard.defaultLandingTab(actor)
+                    let nav = PortalRouteGuard.resolvePostLoginNavigation(actor: actor, pendingDeepLink: pending)
+                    activeTab = nav.tab
+                    if let warning = nav.warningMessage {
+                        toastState = (warning, .warning)
+                    }
                 },
                 onBrowseJobs: {
                     activeTab = .jobs
@@ -236,10 +243,8 @@ struct PortalAppShellView: View {
             )
         case .workerAttendance:
             WorkerAttendanceView(
-                viewModel: WorkerAttendanceViewModel(
-                    workerService: workerService,
-                    onSessionExpired: { handleSessionExpired() }
-                )
+                workerService: workerService,
+                onSessionExpired: { handleSessionExpired() }
             )
         case .workerEpisodes:
             WorkerEpisodesView(
@@ -259,20 +264,26 @@ struct PortalAppShellView: View {
                 )
             }
         case .partnerRecruitment:
-            PartnerRecruitmentView(
-                partnerService: partnerService,
-                onSessionExpired: { handleSessionExpired() }
-            )
+            if currentActor?.isVendor == true {
+                PartnerRecruitmentView(
+                    partnerService: partnerService,
+                    onSessionExpired: { handleSessionExpired() }
+                )
+            }
         case .partnerWorkers:
-            PartnerWorkersView(
-                partnerService: partnerService,
-                onSessionExpired: { handleSessionExpired() }
-            )
+            if currentActor?.isVendor == true {
+                PartnerWorkersView(
+                    partnerService: partnerService,
+                    onSessionExpired: { handleSessionExpired() }
+                )
+            }
         case .partnerFinance:
-            PartnerFinanceView(
-                partnerService: partnerService,
-                onSessionExpired: { handleSessionExpired() }
-            )
+            if currentActor?.isPartner == true {
+                PartnerFinanceView(
+                    partnerService: partnerService,
+                    onSessionExpired: { handleSessionExpired() }
+                )
+            }
         case .partnerProfile:
             if let actor = currentActor {
                 PartnerProfileView(
@@ -312,6 +323,9 @@ struct PortalAppShellView: View {
 
     private func consumeDeepLinkIfReady(_ rawPath: String?) {
         guard !bootstrappingSession, let rawPath = rawPath?.nilIfEmpty else { return }
+        if let deferred = PortalRouteGuard.normalizedDeferredDeepLink(rawPath, actor: currentActor) {
+            pendingPostLoginDeepLink = deferred
+        }
         switch PortalRouteGuard.resolveDeepLink(rawPath, actor: currentActor) {
         case .openTab(let target):
             activeTab = target
@@ -325,6 +339,7 @@ struct PortalAppShellView: View {
     private func handleSessionExpired() {
         httpClient.cookieStore.clearHost(httpClient.normalizedBaseUrl)
         currentActor = nil
+        pendingPostLoginDeepLink = nil
         sessionEpoch += 1
         accountMenuOpen = false
         changePasswordOpen = false
@@ -337,6 +352,7 @@ struct PortalAppShellView: View {
         Task {
             await authService.logout()
             currentActor = nil
+            pendingPostLoginDeepLink = nil
             sessionEpoch += 1
             accountMenuOpen = false
             changePasswordOpen = false
@@ -435,6 +451,7 @@ private struct AccountMenuSheet: View {
         }
         if actor.isCollaborator {
             return [
+                (.partnerFinance, "Sổ công nợ", "wallet.pass.fill", "menu_ctv_finance"),
                 (.partnerProfile, "Hồ sơ của tôi", "person.text.rectangle.fill", "menu_ctv_profile")
             ]
         }

@@ -2,13 +2,27 @@ import SwiftUI
 import UIKit
 
 struct WorkerAttendanceView: View {
-    @StateObject var viewModel: WorkerAttendanceViewModel
+    @StateObject private var viewModel: WorkerAttendanceViewModel
 
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var now: Date = Date()
     @State private var datePickerOpen: Bool = false
     @State private var windowEndIso: String = AttendanceDateUtils.todayIsoVietnam()
+
+    init(workerService: WorkerPortalService, onSessionExpired: @escaping () -> Void) {
+        _viewModel = StateObject(
+            wrappedValue: WorkerAttendanceViewModel(
+                workerService: workerService,
+                onSessionExpired: onSessionExpired
+            )
+        )
+    }
+
+    init(viewModel: WorkerAttendanceViewModel) {
+        _viewModel = StateObject(wrappedValue: viewModel)
+    }
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -43,7 +57,28 @@ struct WorkerAttendanceView: View {
                     }
                 )
 
-                if !viewModel.loadingContext && viewModel.displayedHistoryItems.isEmpty && viewModel.contextError == nil {
+                if let historyErr = viewModel.historyError, viewModel.contextError == nil {
+                    HStack(spacing: 8) {
+                        Text(historyErr)
+                            .font(.caption)
+                            .foregroundStyle(SemanticColors.warningText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Thử lại") {
+                            Task { await viewModel.loadAll(prefetchGps: false) }
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(themeStore.palette.primary)
+                    }
+                    .padding(12)
+                    .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            .stroke(SemanticColors.warningBorder, lineWidth: 0.8)
+                    )
+                    .accessibilityIdentifier("attendance_history_error_banner")
+                }
+
+                if !viewModel.loadingContext && viewModel.displayedHistoryItems.isEmpty && viewModel.contextError == nil && viewModel.historyError == nil {
                     VStack(spacing: 8) {
                         Text(
                             viewModel.selectedHistoryDateIso.map {
@@ -104,6 +139,13 @@ struct WorkerAttendanceView: View {
                 todayIso: todayIso
             )
             await viewModel.loadAll()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active,
+               !viewModel.loadingContext,
+               (viewModel.contextError != nil || viewModel.historyError != nil) {
+                Task { await viewModel.loadAll() }
+            }
         }
         .sheet(isPresented: $viewModel.showCameraSheet) {
             CameraCaptureView(

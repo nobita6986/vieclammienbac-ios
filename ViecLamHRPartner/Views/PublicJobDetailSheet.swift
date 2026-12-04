@@ -419,6 +419,8 @@ struct PublicJobDetailSheet: View {
         defer { loading = false }
         do {
             detail = try await service.fetchPublicJobDetail(slug: slug)
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             errorMessage = err.message
         } catch {

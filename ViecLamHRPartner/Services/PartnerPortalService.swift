@@ -154,19 +154,23 @@ final class PartnerPortalService {
             throw PortalApiError(statusCode: 200, backendCode: "CONTRACT_INVALID", message: "Thiếu tổng quan Sổ công nợ.")
         }
         let sum = (ov["summary"] as? [String: Any]) ?? [:]
+        let partner = Self.parseFinancePartnerSummary(ov["partner"])
+        let vendorName = Self.optionalCleanString((ov["vendor"] as? [String: Any])?["display_name"]) ?? ""
         let ledgers = ((ov["sub_ledgers"] as? [[String: Any]]) ?? []).map { o in
             PartnerFinanceSubLedger(
                 bookKey: (o["book_key"] as? String) ?? "",
                 ledgerScope: (o["ledger_scope"] as? String) ?? "",
-                projectId: (o["project_id"] as? String)?.nilIfEmpty,
-                projectDisplayName: (o["project_display_name"] as? String)?.nilIfEmpty,
+                projectId: Self.optionalCleanString(o["project_id"]),
+                projectDisplayName: Self.optionalCleanString(o["project_display_name"]),
                 contractType: (o["contract_type"] as? String) ?? "",
                 currentBalanceMinor: Self.minorString(o["current_balance_minor"]),
                 balanceDirection: (o["balance_direction"] as? String) ?? "BALANCED",
                 payableMinor: Self.minorString(o["payable_minor"]),
                 advanceMinor: Self.minorString(o["advance_minor"]),
+                overduePayableMinor: Self.optionalMinorString(o["overdue_payable_minor"]),
+                overdueEntryCount: Self.optionalInt(o["overdue_entry_count"]),
                 entryCount: (o["entry_count"] as? Int) ?? 0,
-                latestEffectiveDate: (o["latest_effective_date"] as? String)?.nilIfEmpty
+                latestEffectiveDate: Self.optionalCleanString(o["latest_effective_date"])
             )
         }
         let projects = ((ov["available_projects"] as? [[String: Any]]) ?? []).map { p in
@@ -177,26 +181,43 @@ final class PartnerPortalService {
                 active: (p["active"] as? Bool) ?? true
             )
         }
+        let periods = ((ov["periods"] as? [[String: Any]]) ?? []).compactMap { pr -> PartnerFinancePeriod? in
+            guard let pid = Self.optionalCleanString(pr["period_id"]) else { return nil }
+            return PartnerFinancePeriod(
+                periodId: pid,
+                periodCode: Self.optionalCleanString(pr["period_code"]) ?? "",
+                label: Self.optionalCleanString(pr["label"]) ?? Self.optionalCleanString(pr["period_code"]) ?? "",
+                startDate: Self.optionalCleanString(pr["start_date"]) ?? "",
+                endDate: Self.optionalCleanString(pr["end_date"]) ?? "",
+                status: (Self.optionalCleanString(pr["status"]) ?? "OPEN").uppercased()
+            )
+        }
         return PartnerFinanceOverview(
-            vendorDisplayName: ((ov["vendor"] as? [String: Any])?["display_name"] as? String) ?? "",
+            vendorDisplayName: partner?.displayName.nilIfEmpty ?? vendorName,
+            partner: partner,
             summary: PartnerFinanceSummary(
                 payableMinor: Self.minorString(sum["payable_minor"]),
                 subLedgerAdvanceMinor: Self.minorString(sum["sub_ledger_advance_minor"]),
                 sharedAdvanceBalanceMinor: Self.minorString(sum["shared_advance_balance_minor"]),
                 sharedAdvanceMovementCount: (sum["shared_advance_movement_count"] as? Int) ?? 0,
+                overduePayableMinor: Self.optionalMinorString(sum["overdue_payable_minor"]),
+                overdueEntryCount: Self.optionalInt(sum["overdue_entry_count"]),
                 subLedgerCount: (sum["sub_ledger_count"] as? Int) ?? ledgers.count,
                 hasAnyLedger: (sum["has_any_ledger"] as? Bool) ?? false
             ),
             subLedgers: ledgers,
-            availableProjects: projects
+            availableProjects: projects,
+            periods: periods
         )
     }
 
     func fetchFinanceTransactions(
         projectId: String? = nil,
         contractType: String = "all",
+        periodId: String? = nil,
         month: String? = nil,
         category: String = "all",
+        dueStatus: String? = nil,
         page: Int = 1,
         pageSize: Int = 25
     ) async throws -> PartnerFinanceTransactionsPage {
@@ -209,13 +230,22 @@ final class PartnerPortalService {
             URLQueryItem(name: "page_size", value: "\(min(max(1, pageSize), 100))")
         ]
         if let p = projectId?.nilIfEmpty { qItems.append(URLQueryItem(name: "project_id", value: p)) }
-        if let m = month?.nilIfEmpty { qItems.append(URLQueryItem(name: "month", value: m)) }
+        if let pid = Self.optionalCleanString(periodId) {
+            // Backend #74 forbids sending both period_id and month simultaneously
+            qItems.append(URLQueryItem(name: "period_id", value: pid))
+        } else if let m = Self.optionalCleanString(month) {
+            qItems.append(URLQueryItem(name: "month", value: m))
+        }
+        if let ds = Self.optionalCleanString(dueStatus), ds.lowercased() != "all" {
+            qItems.append(URLQueryItem(name: "due_status", value: ds.uppercased()))
+        }
         comps.queryItems = qItems
 
         let json = try await httpClient.getJson(comps.string ?? "/api/partner/finance/transactions", step: "partner_finance_tx")
         guard let tx = json["transactions"] as? [String: Any] else {
             throw PortalApiError(statusCode: 200, backendCode: "CONTRACT_INVALID", message: "Thiếu danh sách giao dịch công nợ.")
         }
+        let filters = tx["filters"] as? [String: Any]
         let pg = (tx["pagination"] as? [String: Any]) ?? [:]
         let items = ((tx["items"] as? [[String: Any]]) ?? []).map { o in
             PartnerFinanceTransactionItem(
@@ -223,43 +253,63 @@ final class PartnerPortalService {
                 sourceKind: (o["source_kind"] as? String) ?? "",
                 ledgerScope: (o["ledger_scope"] as? String) ?? "",
                 effectiveDate: (o["effective_date"] as? String) ?? "",
+                dueDate: Self.optionalCleanString(o["due_date"]),
+                referenceDocumentNo: Self.optionalCleanString(o["reference_document_no"]),
+                taxType: Self.optionalCleanString(o["tax_type"])?.uppercased(),
+                remainingPayableMinor: Self.optionalMinorString(o["remaining_payable_minor"]),
+                dueStatus: Self.optionalCleanString(o["due_status"])?.uppercased(),
+                overdueDays: Self.optionalInt(o["overdue_days"]),
                 documentNo: (o["document_no"] as? String) ?? "",
-                projectDisplayName: (o["project_display_name"] as? String)?.nilIfEmpty,
-                contractType: (o["contract_type"] as? String)?.nilIfEmpty,
+                projectDisplayName: Self.optionalCleanString(o["project_display_name"]),
+                contractType: Self.optionalCleanString(o["contract_type"]),
                 transactionType: (o["transaction_type"] as? String) ?? "",
                 transactionCategory: (o["transaction_category"] as? String) ?? "",
                 amountMinor: Self.minorString(o["amount_minor"]),
                 balanceDeltaMinor: Self.minorString(o["balance_delta_minor"]),
                 balanceAfterMinor: Self.minorString(o["balance_after_minor"]),
-                isReversed: (o["is_reversed"] as? Bool) ?? false
+                isReversed: (o["is_reversed"] as? Bool) ?? false,
+                reversedDocumentNo: Self.optionalCleanString(o["reversed_document_no"])
             )
         }
         return PartnerFinanceTransactionsPage(
+            filterMonth: Self.optionalCleanString(filters?["month"]),
+            filterPeriodId: Self.optionalCleanString(filters?["period_id"]),
+            filterDueStatus: Self.optionalCleanString(filters?["due_status"])?.uppercased(),
             page: (pg["page"] as? Int) ?? page,
             pageSize: (pg["page_size"] as? Int) ?? pageSize,
             totalCount: (pg["total_count"] as? Int) ?? items.count,
-            totalPages: (pg["total_pages"] as? Int) ?? 1,
+            totalPages: max(1, (pg["total_pages"] as? Int) ?? 1),
             items: items
         )
     }
 
     func fetchFinanceMonthlyReport(
-        month: String,
+        month: String? = nil,
+        periodId: String? = nil,
         projectId: String? = nil,
         contractType: String = "all"
     ) async throws -> PartnerFinanceMonthlyReport {
         var comps = URLComponents()
         comps.path = "/api/partner/finance/monthly"
         var qItems = [
-            URLQueryItem(name: "month", value: month),
             URLQueryItem(name: "contract_type", value: contractType)
         ]
+        let cleanPeriodId = Self.optionalCleanString(periodId)
+        let resolvedQueryMonth = cleanPeriodId == nil
+            ? (Self.optionalCleanString(month) ?? PartnerFinanceFormatters.currentYearMonthVn())
+            : nil
+        if let cleanPeriodId {
+            // Backend #74 forbids sending both period_id and month simultaneously
+            qItems.append(URLQueryItem(name: "period_id", value: cleanPeriodId))
+        } else if let resolvedQueryMonth {
+            qItems.append(URLQueryItem(name: "month", value: resolvedQueryMonth))
+        }
         if let p = projectId?.nilIfEmpty { qItems.append(URLQueryItem(name: "project_id", value: p)) }
         comps.queryItems = qItems
 
         let json = try await httpClient.getJson(comps.string ?? "/api/partner/finance/monthly", step: "partner_finance_monthly")
         guard let rep = json["report"] as? [String: Any] else {
-            throw PortalApiError(statusCode: 200, backendCode: "CONTRACT_INVALID", message: "Thiếu báo cáo công nợ theo tháng.")
+            throw PortalApiError(statusCode: 200, backendCode: "CONTRACT_INVALID", message: "Thiếu báo cáo công nợ theo kỳ.")
         }
         let tot = (rep["totals"] as? [String: Any]) ?? [:]
         let rows = ((rep["rows"] as? [[String: Any]]) ?? []).map { r in
@@ -273,22 +323,80 @@ final class PartnerPortalService {
                 paidAndAdvancedInMonthMinor: Self.minorString(r["paid_and_advanced_in_month_minor"]),
                 closingBalanceMinor: Self.minorString(r["closing_balance_minor"]),
                 closingDirection: (r["closing_direction"] as? String) ?? "BALANCED",
+                overduePayableMinor: Self.optionalMinorString(r["overdue_payable_minor"]),
+                overdueEntryCount: Self.optionalInt(r["overdue_entry_count"]),
                 inMonthEntryCount: (r["in_month_entry_count"] as? Int) ?? 0
             )
         }
-        let filtersMonth = ((rep["filters"] as? [String: Any])?["month"] as? String) ?? month
+        let filtersObj = rep["filters"] as? [String: Any]
+        let filtersMonth: String?
+        if let filtersObj, filtersObj.keys.contains("month") {
+            // Preserve true nil when backend returns filters.month: null (never coerce to "null")
+            filtersMonth = Self.optionalCleanString(filtersObj["month"])
+        } else {
+            filtersMonth = resolvedQueryMonth
+        }
+        let periodObj = (rep["period"] as? [String: Any]).map { pr in
+            PartnerFinanceResolvedPeriod(
+                periodId: Self.optionalCleanString(pr["period_id"]),
+                periodCode: Self.optionalCleanString(pr["period_code"]),
+                label: Self.optionalCleanString(pr["label"]),
+                startDate: Self.optionalCleanString(pr["start_date"]) ?? "",
+                endDate: Self.optionalCleanString(pr["end_date"]) ?? "",
+                status: Self.optionalCleanString(pr["status"])?.uppercased(),
+                month: Self.optionalCleanString(pr["month"])
+            )
+        }
         return PartnerFinanceMonthlyReport(
             month: filtersMonth,
+            partner: Self.parseFinancePartnerSummary(rep["partner"]),
+            period: periodObj,
             totals: PartnerFinanceMonthlyTotals(
                 subLedgerCount: (tot["sub_ledger_count"] as? Int) ?? rows.count,
                 obligationsInMonthMinor: Self.minorString(tot["obligations_in_month_minor"]),
                 paidInMonthMinor: Self.minorString(tot["paid_in_month_minor"]),
                 advancedInMonthMinor: Self.minorString(tot["advanced_in_month_minor"]),
                 closingPayableMinor: Self.minorString(tot["closing_payable_minor"]),
-                closingAdvanceMinor: Self.minorString(tot["closing_advance_minor"])
+                closingAdvanceMinor: Self.minorString(tot["closing_advance_minor"]),
+                overduePayableMinor: Self.optionalMinorString(tot["overdue_payable_minor"]),
+                overdueEntryCount: Self.optionalInt(tot["overdue_entry_count"])
             ),
             rows: rows
         )
+    }
+
+    private static func parseFinancePartnerSummary(_ raw: Any?) -> PartnerFinancePartnerSummary? {
+        guard let p = raw as? [String: Any] else { return nil }
+        let displayName = optionalCleanString(p["display_name"]) ?? ""
+        let partnerId = optionalCleanString(p["partner_id"]) ?? ""
+        let partnerKind = (optionalCleanString(p["partner_kind"]) ?? "").uppercased()
+        guard !partnerKind.isEmpty || !displayName.isEmpty || !partnerId.isEmpty else { return nil }
+        return PartnerFinancePartnerSummary(
+            partnerKind: partnerKind,
+            partnerId: partnerId,
+            displayName: displayName,
+            taxType: optionalCleanString(p["tax_type"])?.uppercased()
+        )
+    }
+
+    private static func optionalCleanString(_ raw: Any?) -> String? {
+        guard let s = raw as? String else { return nil }
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.lowercased() != "null" else { return nil }
+        return trimmed
+    }
+
+    private static func optionalMinorString(_ raw: Any?) -> String? {
+        guard !(raw is NSNull), raw != nil else { return nil }
+        if let s = optionalCleanString(raw) { return s }
+        if let i = raw as? Int { return "\(i)" }
+        return nil
+    }
+
+    private static func optionalInt(_ raw: Any?) -> Int? {
+        if let i = raw as? Int { return i }
+        if let n = raw as? NSNumber, !(raw is Bool) { return n.intValue }
+        return nil
     }
 
     private static func parseProfile(_ p: [String: Any], fallbackVersion: Int = 1) -> PartnerProfile {

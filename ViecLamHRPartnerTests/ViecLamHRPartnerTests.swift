@@ -241,14 +241,45 @@ final class ViecLamHRPartnerTests: XCTestCase {
         )
         XCTAssertEqual(
             PortalRouteGuard.tabsForRole(ctv),
-            [.jobs, .partnerProfile, .intro, .contact]
+            [.jobs, .partnerFinance, .partnerProfile, .intro, .contact]
         )
         XCTAssertEqual(PortalRouteGuard.defaultLandingTab(ctv), .partnerProfile)
-        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/partner/finance", actor: ctv) {
+        if case .openTab(let tab) = PortalRouteGuard.resolveDeepLink("/partner/finance", actor: ctv) {
+            XCTAssertEqual(tab, .partnerFinance)
+        } else {
+            XCTFail("CTV must open /partner/finance")
+        }
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/partner/recruitment", actor: ctv) {
             XCTAssertEqual(fallback, .partnerProfile)
         } else {
-            XCTFail("CTV must be denied /partner/finance")
+            XCTFail("CTV must be denied /partner/recruitment")
         }
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/partner/workers", actor: ctv) {
+            XCTAssertEqual(fallback, .partnerProfile)
+        } else {
+            XCTFail("CTV must be denied /partner/workers")
+        }
+
+        // Guest deep link /partner/finance -> redirects to login & preserves pendingPostLoginDeepLink for CTV/Vendor
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/partner/finance", actor: nil) {
+            XCTAssertEqual(fallback, .login)
+        } else {
+            XCTFail("Guest must be redirected to login on /partner/finance")
+        }
+        let deferredFinance = PortalRouteGuard.normalizedDeferredDeepLink("/partner/finance", actor: nil)
+        XCTAssertEqual(deferredFinance, "/partner/finance")
+
+        let ctvPostLogin = PortalRouteGuard.resolvePostLoginNavigation(actor: ctv, pendingDeepLink: deferredFinance)
+        XCTAssertEqual(ctvPostLogin.tab, .partnerFinance)
+        XCTAssertNil(ctvPostLogin.warningMessage)
+
+        let vendorPostLogin = PortalRouteGuard.resolvePostLoginNavigation(actor: vendor, pendingDeepLink: deferredFinance)
+        XCTAssertEqual(vendorPostLogin.tab, .partnerFinance)
+        XCTAssertNil(vendorPostLogin.warningMessage)
+
+        let workerPostLogin = PortalRouteGuard.resolvePostLoginNavigation(actor: worker, pendingDeepLink: deferredFinance)
+        XCTAssertEqual(workerPostLogin.tab, .workerAttendance)
+        XCTAssertNotNil(workerPostLogin.warningMessage)
     }
 
     // 4. Quick Apply idempotency & worker 422 supplemental phone
@@ -871,10 +902,482 @@ final class ViecLamHRPartnerTests: XCTestCase {
             "briefcase.fill",
             "key.fill",
             "paintpalette.fill",
-            "rectangle.portrait.and.arrow.right"
+            "rectangle.portrait.and.arrow.right",
+            "doc.text.magnifyingglass"
         ]
         for name in extraSymbols {
             XCTAssertNotNil(UIImage(systemName: name), "Missing SF Symbol \(name)")
         }
+
+        let hotlines = HrpCompanyProfileData.profile.hotlines
+        XCTAssertTrue(hotlines.contains(where: { $0.display == "0366 060 116" && $0.telUri == "tel:0366060116" }))
+        XCTAssertFalse(hotlines.contains(where: { $0.digits.contains("0964984866") }))
+
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleDevelopmentRegion") as? String, "vi")
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleLocalizations") as? [String], ["vi"])
+        XCTAssertEqual(Bundle.main.preferredLocalizations.first, "vi")
+    }
+
+    // 11. Finance v2 (#74) decode, filters.month == null handling, period_id vs month mutual exclusion & legacy fallback
+    func testPartnerFinanceV2ContractDecodeMutualExclusionAndLegacyFallback() async throws {
+        let periodId = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb"
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/partner/finance" {
+                let v2Overview: [String: Any] = [
+                    "ok": true,
+                    "overview": [
+                        "authorization_date": "2026-12-04",
+                        "vendor": ["vendor_id": "ctv-1", "display_name": "CTV Cũ"],
+                        "partner": [
+                            "partner_kind": "COLLABORATOR",
+                            "partner_id": "ctv-1",
+                            "display_name": "Nguyễn Thị Minh (CTV)",
+                            "tax_type": "TNCN"
+                        ],
+                        "summary": [
+                            "payable_minor": "12500000",
+                            "sub_ledger_advance_minor": "1000000",
+                            "shared_advance_balance_minor": "500000",
+                            "shared_advance_movement_count": 1,
+                            "overdue_payable_minor": "4500000",
+                            "overdue_entry_count": 2,
+                            "sub_ledger_count": 1,
+                            "has_any_ledger": true
+                        ],
+                        "sub_ledgers": [[
+                            "book_key": "bk-1",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
+                            "project_id": "prj_01",
+                            "project_display_name": "Dự Án Bắc Ninh",
+                            "contract_type": "SEASONAL",
+                            "current_balance_minor": "-1000000",
+                            "balance_direction": "ADVANCE",
+                            "payable_minor": "0",
+                            "advance_minor": "1000000",
+                            "overdue_payable_minor": "4500000",
+                            "overdue_entry_count": 2,
+                            "entry_count": 5,
+                            "latest_effective_date": "2026-12-03"
+                        ]],
+                        "available_projects": [],
+                        "periods": [[
+                            "period_id": periodId,
+                            "period_code": "2026-12",
+                            "label": "Kỳ 12/2026",
+                            "start_date": "2026-12-01",
+                            "end_date": "2026-12-31",
+                            "status": "OPEN"
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: v2Overview))
+            }
+            if path == "/api/partner/finance/transactions" {
+                let tx: [String: Any] = [
+                    "ok": true,
+                    "transactions": [
+                        "filters": [
+                            "project_id": NSNull(),
+                            "contract_type": "all",
+                            "month": NSNull(),
+                            "period_id": periodId,
+                            "category": "all",
+                            "due_status": "OVERDUE"
+                        ],
+                        "pagination": ["page": 1, "page_size": 25, "total_count": 1, "total_pages": 1],
+                        "items": [[
+                            "transaction_id": "tx-1",
+                            "source_kind": "SUB_LEDGER",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
+                            "effective_date": "2026-11-15",
+                            "due_date": "2026-11-30",
+                            "reference_document_no": "REF-99",
+                            "tax_type": "TNCN",
+                            "remaining_payable_minor": "4500000",
+                            "due_status": "OVERDUE",
+                            "overdue_days": 4,
+                            "document_no": "CN-001",
+                            "project_display_name": "Dự Án Bắc Ninh",
+                            "contract_type": "SEASONAL",
+                            "transaction_type": "DEBT_RECORDED",
+                            "transaction_category": "OBLIGATION",
+                            "amount_minor": "5000000",
+                            "balance_delta_minor": "5000000",
+                            "balance_after_minor": "5000000",
+                            "is_reversed": true,
+                            "reversed_document_no": "RV-001"
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: tx))
+            }
+            if path == "/api/partner/finance/monthly" {
+                let rep: [String: Any] = [
+                    "ok": true,
+                    "report": [
+                        "partner": [
+                            "partner_kind": "COLLABORATOR",
+                            "partner_id": "ctv-1",
+                            "display_name": "Nguyễn Thị Minh (CTV)",
+                            "tax_type": "VAT"
+                        ],
+                        "period": [
+                            "period_id": periodId,
+                            "period_code": "2026-12",
+                            "label": "Kỳ 12/2026",
+                            "start_date": "2026-12-01",
+                            "end_date": "2026-12-31",
+                            "status": "CLOSED",
+                            "month": NSNull()
+                        ],
+                        "filters": [
+                            "month": NSNull(),
+                            "period_id": periodId,
+                            "project_id": NSNull(),
+                            "contract_type": "all"
+                        ],
+                        "totals": [
+                            "sub_ledger_count": 1,
+                            "obligations_in_month_minor": "5000000",
+                            "paid_in_month_minor": "500000",
+                            "advanced_in_month_minor": "0",
+                            "closing_payable_minor": "4500000",
+                            "closing_advance_minor": "0",
+                            "overdue_payable_minor": "4500000",
+                            "overdue_entry_count": 1
+                        ],
+                        "rows": [[
+                            "book_key": "bk-1",
+                            "project_id": "prj_01",
+                            "project_display_name": "Dự Án Bắc Ninh",
+                            "contract_type": "SEASONAL",
+                            "balance_before_month_minor": "0",
+                            "obligations_in_month_minor": "5000000",
+                            "paid_and_advanced_in_month_minor": "500000",
+                            "closing_balance_minor": "4500000",
+                            "closing_direction": "PAYABLE",
+                            "overdue_payable_minor": "4500000",
+                            "overdue_entry_count": 1,
+                            "in_month_entry_count": 1
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: rep))
+            }
+            return (404, [:], Data())
+        }
+
+        let service = PartnerPortalService(httpClient: makeMockClient())
+        let ov = try await service.fetchFinanceOverview()
+        XCTAssertEqual(ov.partner?.partnerKind, "COLLABORATOR")
+        XCTAssertEqual(ov.partner?.taxType, "TNCN")
+        XCTAssertEqual(ov.partnerDisplayName, "Nguyễn Thị Minh (CTV)")
+        XCTAssertEqual(ov.summary.overduePayableMinor, "4500000")
+        XCTAssertEqual(ov.summary.overdueEntryCount, 2)
+        XCTAssertEqual(ov.periods.first?.label, "Kỳ 12/2026")
+        XCTAssertEqual(ov.subLedgers.first?.overduePayableMinor, "4500000")
+
+        // Even if caller passes both periodId and month, service sends period_id ONLY (never month)
+        let tx = try await service.fetchFinanceTransactions(
+            periodId: periodId,
+            month: "2026-12",
+            dueStatus: "OVERDUE",
+            page: 1,
+            pageSize: 25
+        )
+        let txReqUrl = try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url)
+        let txQuery = URLComponents(url: txReqUrl, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(txQuery.contains(where: { $0.name == "period_id" && $0.value == periodId }))
+        XCTAssertFalse(txQuery.contains(where: { $0.name == "month" }))
+        XCTAssertTrue(txQuery.contains(where: { $0.name == "due_status" && $0.value == "OVERDUE" }))
+        for forbidden in ["vendor_id", "collaborator_id", "partner_id", "partner_kind", "app_user_id"] {
+            XCTAssertFalse(txQuery.contains(where: { $0.name == forbidden }))
+        }
+        XCTAssertNil(tx.filterMonth)
+        XCTAssertEqual(tx.items.first?.isReversed, true)
+        XCTAssertEqual(tx.items.first?.reversedDocumentNo, "RV-001")
+        XCTAssertEqual(tx.items.first?.referenceDocumentNo, "REF-99")
+        XCTAssertEqual(tx.items.first?.taxType, "TNCN")
+        XCTAssertEqual(tx.items.first?.dueStatus, "OVERDUE")
+        XCTAssertEqual(tx.items.first?.overdueDays, 4)
+        XCTAssertEqual(tx.items.first?.remainingPayableMinor, "4500000")
+
+        // "all" due_status must omit due_status query parameter
+        _ = try await service.fetchFinanceTransactions(dueStatus: "all")
+        let txAllQuery = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertFalse(txAllQuery.contains(where: { $0.name == "due_status" }))
+
+        // Monthly report by period_id omits month query param and preserves filters.month == nil (never "null")
+        let rep = try await service.fetchFinanceMonthlyReport(month: "2026-12", periodId: periodId)
+        let repQuery = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(repQuery.contains(where: { $0.name == "period_id" && $0.value == periodId }))
+        XCTAssertFalse(repQuery.contains(where: { $0.name == "month" }))
+        XCTAssertNil(rep.month)
+        let heading = PartnerFinanceFormatters.formatMonthlyReportHeading(rep)
+        XCTAssertEqual(heading, "Tổng hợp Kỳ 12/2026")
+        XCTAssertFalse(heading.lowercased().contains("null"))
+        XCTAssertEqual(rep.totals.overduePayableMinor, "4500000")
+        XCTAssertEqual(rep.rows.first?.overdueEntryCount, 1)
+
+        // Legacy backend payload (without partner, periods, overdue, or due_* fields) still decodes safely
+        MockURLProtocol.handler = { req in
+            if req.url?.path == "/api/partner/finance" {
+                let legacyOverview: [String: Any] = [
+                    "ok": true,
+                    "overview": [
+                        "vendor": ["vendor_id": "v-old", "display_name": "Vendor Legacy"],
+                        "summary": [
+                            "payable_minor": "2000000",
+                            "sub_ledger_advance_minor": "0",
+                            "shared_advance_balance_minor": "0",
+                            "shared_advance_movement_count": 0,
+                            "sub_ledger_count": 1,
+                            "has_any_ledger": true
+                        ],
+                        "sub_ledgers": []
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: legacyOverview))
+            }
+            return (404, [:], Data())
+        }
+        let legacyOv = try await service.fetchFinanceOverview()
+        XCTAssertNil(legacyOv.partner)
+        XCTAssertTrue(legacyOv.periods.isEmpty)
+        XCTAssertEqual(legacyOv.partnerDisplayName, "Vendor Legacy")
+        XCTAssertNil(legacyOv.summary.overduePayableMinor)
+    }
+
+    // 12. Finance ViewModel pagination (>25 items), empty state, filter reset & Vietnamese copy
+    @MainActor
+    func testPartnerFinanceViewModelPaginationEmptyFiltersAndVietnameseLabels() async throws {
+        XCTAssertEqual(PartnerFinanceFormatters.directionLabel("PAYABLE"), "HRP còn phải trả")
+        XCTAssertEqual(PartnerFinanceFormatters.directionLabel("ADVANCE"), "Đối tác đang dư ứng")
+        XCTAssertEqual(PartnerFinanceFormatters.directionLabel("BALANCED"), "Cân bằng")
+        XCTAssertEqual(PartnerFinanceFormatters.taxTypeLabel("VAT"), "Thuế GTGT (VAT)")
+        XCTAssertEqual(PartnerFinanceFormatters.taxTypeLabel("TNCN"), "Thuế TNCN")
+        XCTAssertEqual(PartnerFinanceFormatters.taxTypeLabel(nil), "Chưa phân loại")
+        XCTAssertEqual(PartnerFinanceFormatters.dueStatusLabel("OVERDUE", overdueDays: 5), "Quá hạn 5 ngày")
+        XCTAssertEqual(PartnerFinanceFormatters.dueStatusLabel("DUE_TODAY"), "Đến hạn hôm nay")
+        XCTAssertEqual(PartnerFinanceFormatters.dueStatusLabel("UPCOMING"), "Sắp đến hạn")
+        XCTAssertEqual(PartnerFinanceFormatters.dueStatusLabel("PAID"), "Đã thanh toán")
+        XCTAssertEqual(PartnerFinanceFormatters.dueStatusLabel("NO_DUE_DATE"), "Không có hạn")
+        XCTAssertEqual(PartnerFinanceFormatters.periodStatusLabel("OPEN"), "Đang mở")
+        XCTAssertEqual(PartnerFinanceFormatters.periodStatusLabel("CLOSED"), "Đã khóa")
+
+        let periodId = "cccccccc-1111-4222-8333-dddddddddddd"
+        var returnEmpty = true
+
+        func makeTx(index: Int) -> [String: Any] {
+            [
+                "transaction_id": "tx-\(index)",
+                "source_kind": "SUB_LEDGER",
+                "ledger_scope": "PROJECT_ACCOUNTANT",
+                "effective_date": "2026-12-03",
+                "due_date": "2026-12-10",
+                "tax_type": "VAT",
+                "remaining_payable_minor": "100000",
+                "due_status": index == 1 ? "OVERDUE" : "UPCOMING",
+                "overdue_days": index == 1 ? 2 : 0,
+                "document_no": String(format: "CN-%03d", index),
+                "project_display_name": "Nhà máy Alpha",
+                "contract_type": "OFFICIAL",
+                "transaction_type": "DEBT_RECORDED",
+                "transaction_category": "OBLIGATION",
+                "amount_minor": "100000",
+                "balance_delta_minor": "100000",
+                "balance_after_minor": "100000",
+                "is_reversed": index == 2,
+                "reversed_document_no": index == 2 ? "RV-002" : NSNull()
+            ]
+        }
+
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/partner/finance" {
+                let ov: [String: Any] = [
+                    "ok": true,
+                    "overview": [
+                        "vendor": ["vendor_id": "v1", "display_name": "CTV Test"],
+                        "partner": ["partner_kind": "COLLABORATOR", "partner_id": "v1", "display_name": "CTV Test", "tax_type": "VAT"],
+                        "summary": [
+                            "payable_minor": "3000000",
+                            "sub_ledger_advance_minor": "0",
+                            "shared_advance_balance_minor": "0",
+                            "shared_advance_movement_count": 0,
+                            "overdue_payable_minor": "100000",
+                            "overdue_entry_count": 1,
+                            "sub_ledger_count": 1,
+                            "has_any_ledger": true
+                        ],
+                        "sub_ledgers": [],
+                        "periods": [[
+                            "period_id": periodId,
+                            "period_code": "2026-12",
+                            "label": "Kỳ 12/2026",
+                            "start_date": "2026-12-01",
+                            "end_date": "2026-12-31",
+                            "status": "OPEN"
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: ov))
+            }
+            if path == "/api/partner/finance/transactions" {
+                let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+                let page = Int(query.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+                let dueStatus = query.first(where: { $0.name == "due_status" })?.value
+                if returnEmpty {
+                    let empty: [String: Any] = [
+                        "ok": true,
+                        "transactions": [
+                            "filters": ["month": NSNull()],
+                            "pagination": ["page": 1, "page_size": 25, "total_count": 0, "total_pages": 1],
+                            "items": []
+                        ]
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: empty))
+                }
+                if dueStatus == "OVERDUE" {
+                    let filtered: [String: Any] = [
+                        "ok": true,
+                        "transactions": [
+                            "filters": ["month": NSNull(), "due_status": "OVERDUE"],
+                            "pagination": ["page": 1, "page_size": 25, "total_count": 1, "total_pages": 1],
+                            "items": [makeTx(index: 1)]
+                        ]
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: filtered))
+                }
+                let slice = page == 1 ? (1...25).map(makeTx) : (26...30).map(makeTx)
+                let paged: [String: Any] = [
+                    "ok": true,
+                    "transactions": [
+                        "filters": ["month": NSNull()],
+                        "pagination": ["page": page, "page_size": 25, "total_count": 30, "total_pages": 2],
+                        "items": slice
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: paged))
+            }
+            return (404, [:], Data())
+        }
+
+        let vm = PartnerFinanceViewModel(partnerService: PartnerPortalService(httpClient: makeMockClient()))
+        await vm.selectTab(1)
+        XCTAssertTrue(vm.transactionItems.isEmpty)
+        XCTAssertFalse(vm.canLoadMoreTransactions)
+        XCTAssertEqual(vm.periods.count, 1)
+
+        returnEmpty = false
+        await vm.selectTxPeriod(periodId)
+        XCTAssertEqual(vm.transactionItems.count, 25)
+        XCTAssertEqual(vm.transactionsTotalCount, 30)
+        XCTAssertTrue(vm.canLoadMoreTransactions)
+        XCTAssertTrue(vm.transactionItems[1].isReversed)
+        XCTAssertEqual(vm.transactionItems[1].reversedDocumentNo, "RV-002")
+
+        await vm.loadMoreTransactions()
+        XCTAssertEqual(vm.transactionItems.count, 30)
+        XCTAssertFalse(vm.canLoadMoreTransactions)
+
+        // Changing filter resets back to page 1 and applies due_status
+        await vm.selectDueStatus("OVERDUE")
+        XCTAssertEqual(vm.transactionsPage, 1)
+        XCTAssertEqual(vm.transactionItems.map(\.transactionId), ["tx-1"])
+        let lastQuery = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(lastQuery.contains(where: { $0.name == "period_id" && $0.value == periodId }))
+        XCTAssertFalse(lastQuery.contains(where: { $0.name == "month" }))
+        XCTAssertTrue(lastQuery.contains(where: { $0.name == "due_status" && $0.value == "OVERDUE" }))
+    }
+
+    // 13. Network resilience: URLError.cancelled -> CancellationError, GET transient auto-retry (not POST), & history error isolation
+    @MainActor
+    func testHttpClientCancellationAndGetTransientRetryAndAttendanceHistoryIsolation() async throws {
+        let client = makeMockClient()
+
+        // 1. URLError(.cancelled) propagates as CancellationError (never surfaced as "Mất kết nối mạng")
+        MockURLProtocol.handler = { _ in
+            throw URLError(.cancelled)
+        }
+        do {
+            _ = try await client.getJson("/api/public/jobs")
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+
+        // 2. Idempotent GET retries transient URLError(.networkConnectionLost) twice and succeeds on attempt 3
+        MockURLProtocol.capturedRequests = []
+        var getAttempts = 0
+        MockURLProtocol.handler = { _ in
+            getAttempts += 1
+            if getAttempts < 3 {
+                throw URLError(.networkConnectionLost)
+            }
+            return (200, [:], Data(#"{"ok":true}"#.utf8))
+        }
+        let getRes = try await client.getJson("/api/public/jobs")
+        XCTAssertEqual(getRes["ok"] as? Bool, true)
+        XCTAssertEqual(getAttempts, 3)
+
+        // 3. Non-idempotent POST does NOT auto-retry transient URLError (single attempt)
+        var postAttempts = 0
+        MockURLProtocol.handler = { _ in
+            postAttempts += 1
+            throw URLError(.networkConnectionLost)
+        }
+        do {
+            _ = try await client.postJson("/api/worker/attendance/punch", bodyJson: ["x": 1])
+            XCTFail("Expected network error on POST")
+        } catch let err as PortalApiError {
+            XCTAssertEqual(err.backendCode, "NETWORK_ERROR")
+            XCTAssertEqual(postAttempts, 1)
+        }
+
+        // 4. WorkerAttendanceViewModel keeps punch card ready if /history fails transiently
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/attendance/context" {
+                let ctx: [String: Any] = [
+                    "worker_account_id": "w1",
+                    "server_now": "2026-12-04T03:00:00Z",
+                    "today_vn": "2026-12-04",
+                    "eligible_episodes": [[
+                        "entry_id": "e1",
+                        "employee_code": "NV01",
+                        "first_work_date": "2026-12-01",
+                        "project_id": "p1",
+                        "project_display_name": "Công ty A",
+                        "project_version": 1,
+                        "location": ["radius_meters": 200]
+                    ]],
+                    "selection_required": false,
+                    "ineligible_episodes": [],
+                    "h_max_hours": 16,
+                    "photo_required": true,
+                    "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: ctx))
+            }
+            if path == "/api/worker/attendance/history" {
+                throw URLError(.networkConnectionLost)
+            }
+            return (404, [:], Data())
+        }
+
+        let vm = WorkerAttendanceViewModel(
+            workerService: WorkerPortalService(httpClient: client),
+            locationProvider: MockLocationProvider()
+        )
+        await vm.loadAll(prefetchGps: false)
+        XCTAssertNil(vm.contextError)
+        XCTAssertNotNil(vm.historyError)
+        XCTAssertNotNil(vm.attContext)
+        XCTAssertTrue(vm.canPunchIn)
+        XCTAssertEqual(vm.selectedEntryId, "e1")
     }
 }

@@ -151,7 +151,7 @@ enum PortalRouteGuard {
             return [.jobs, .partnerRecruitment, .partnerWorkers, .partnerFinance, .partnerProfile]
         }
         if actor.isCollaborator {
-            return [.jobs, .partnerProfile, .intro, .contact]
+            return [.jobs, .partnerFinance, .partnerProfile, .intro, .contact]
         }
         return [.jobs]
     }
@@ -219,8 +219,7 @@ enum PortalRouteGuard {
                     message: "Tài khoản NLĐ không có quyền truy cập cổng Đối tác."
                 )
             }
-            let isVendorOnlyRoute = clean.hasPrefix("/partner/finance")
-                || clean.hasPrefix("/partner/recruitment")
+            let isVendorOnlyRoute = clean.hasPrefix("/partner/recruitment")
                 || clean.hasPrefix("/partner/workers")
             if actor.isCollaborator && isVendorOnlyRoute {
                 return .denied(fallbackTab: .partnerProfile, message: "Tài khoản CTV không có quyền truy cập mục này.")
@@ -241,6 +240,29 @@ enum PortalRouteGuard {
             fallbackTab: defaultLandingTab(actor),
             message: "Trang này không khả dụng trên app Việc làm HRPartner."
         )
+    }
+
+    static func normalizedDeferredDeepLink(_ rawPath: String?, actor: PortalActor?) -> String? {
+        guard actor == nil, let trimmed = rawPath?.nilIfEmpty else { return nil }
+        if case .denied(let fallback, _) = resolveDeepLink(trimmed, actor: nil), fallback == .login {
+            return trimmed
+        }
+        return nil
+    }
+
+    static func resolvePostLoginNavigation(
+        actor: PortalActor,
+        pendingDeepLink: String?
+    ) -> (tab: PortalAppTab, warningMessage: String?) {
+        guard let pending = pendingDeepLink?.nilIfEmpty else {
+            return (defaultLandingTab(actor), nil)
+        }
+        switch resolveDeepLink(pending, actor: actor) {
+        case .openTab(let target):
+            return (target, nil)
+        case .denied(let fallback, let message):
+            return (fallback, message)
+        }
     }
 }
 

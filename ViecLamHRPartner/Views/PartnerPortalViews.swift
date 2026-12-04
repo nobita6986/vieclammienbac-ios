@@ -200,6 +200,8 @@ struct PartnerProfileView: View {
             phoneInput = loaded.phone
             addressInput = loaded.address
             idempotencyKey = PublicJobsContract.newIdempotencyKey()
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()
@@ -406,6 +408,8 @@ struct PartnerRecruitmentView: View {
                 projectId: selectedProjectId,
                 groupBy: groupBy
             )
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()
@@ -521,6 +525,8 @@ struct PartnerWorkersView: View {
         defer { loading = false }
         do {
             workersPage = try await partnerService.fetchWorkers(page: page, search: searchQuery.nilIfEmpty)
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()
@@ -533,25 +539,207 @@ struct PartnerWorkersView: View {
     }
 }
 
-struct PartnerFinanceView: View {
-    let partnerService: PartnerPortalService
-    let onSessionExpired: () -> Void
+@MainActor
+final class PartnerFinanceViewModel: ObservableObject {
+    @Published var selectedTab: Int = 0
+    @Published var overview: PartnerFinanceOverview? = nil
+    @Published var periods: [PartnerFinancePeriod] = []
 
+    @Published var transactionItems: [PartnerFinanceTransactionItem] = []
+    @Published var transactionsPage: Int = 1
+    @Published var transactionsTotalPages: Int = 1
+    @Published var transactionsTotalCount: Int = 0
+    @Published var selectedTxPeriodId: String? = nil
+    @Published var selectedTxMonth: String? = nil
+    @Published var selectedDueStatus: String = "all"
+    @Published var isLoadingMoreTransactions: Bool = false
+
+    @Published var selectedMonthlyPeriodId: String? = nil
+    @Published var selectedMonthlyMonth: String = PartnerFinanceFormatters.currentYearMonthVn()
+    @Published var monthly: PartnerFinanceMonthlyReport? = nil
+
+    @Published var loading: Bool = true
+    @Published var errorMessage: String? = nil
+
+    private let partnerService: PartnerPortalService
+    private let onSessionExpired: () -> Void
+
+    init(
+        partnerService: PartnerPortalService,
+        onSessionExpired: @escaping () -> Void = {}
+    ) {
+        self.partnerService = partnerService
+        self.onSessionExpired = onSessionExpired
+    }
+
+    var canLoadMoreTransactions: Bool {
+        transactionsPage < transactionsTotalPages
+    }
+
+    func loadCurrentTab() async {
+        loading = true
+        errorMessage = nil
+        defer { loading = false }
+        do {
+            if overview == nil || selectedTab == 0 {
+                let ov = try await partnerService.fetchFinanceOverview()
+                overview = ov
+                periods = ov.periods
+            }
+            if selectedTab == 1 {
+                try await fetchTransactionsPage(page: 1, append: false)
+            } else if selectedTab == 2 {
+                monthly = try await partnerService.fetchFinanceMonthlyReport(
+                    month: selectedMonthlyPeriodId == nil ? selectedMonthlyMonth : nil,
+                    periodId: selectedMonthlyPeriodId
+                )
+            }
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                onSessionExpired()
+                return
+            }
+            errorMessage = err.message
+        } catch {
+            errorMessage = "Không thể tải Sổ công nợ."
+        }
+    }
+
+    func selectTab(_ tab: Int) async {
+        selectedTab = tab
+        await loadCurrentTab()
+    }
+
+    func selectTxPeriod(_ periodId: String?) async {
+        selectedTxPeriodId = periodId?.nilIfEmpty
+        if selectedTxPeriodId != nil {
+            selectedTxMonth = nil
+        }
+        await reloadTransactions()
+    }
+
+    func selectDueStatus(_ dueStatus: String) async {
+        selectedDueStatus = dueStatus
+        await reloadTransactions()
+    }
+
+    func selectMonthlyPeriod(_ periodId: String?) async {
+        selectedMonthlyPeriodId = periodId?.nilIfEmpty
+        await reloadMonthlyReport()
+    }
+
+    func shiftMonthlyMonth(delta: Int) async {
+        selectedMonthlyPeriodId = nil
+        selectedMonthlyMonth = PartnerFinanceFormatters.shiftYearMonth(selectedMonthlyMonth, delta: delta)
+        await reloadMonthlyReport()
+    }
+
+    func loadMoreTransactions() async {
+        guard !isLoadingMoreTransactions, canLoadMoreTransactions else { return }
+        isLoadingMoreTransactions = true
+        defer { isLoadingMoreTransactions = false }
+        do {
+            try await fetchTransactionsPage(page: transactionsPage + 1, append: true)
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                onSessionExpired()
+                return
+            }
+            errorMessage = err.message
+        } catch {
+            errorMessage = "Không thể tải thêm giao dịch."
+        }
+    }
+
+    private func reloadTransactions() async {
+        loading = true
+        errorMessage = nil
+        defer { loading = false }
+        do {
+            try await fetchTransactionsPage(page: 1, append: false)
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                onSessionExpired()
+                return
+            }
+            errorMessage = err.message
+        } catch {
+            errorMessage = "Không thể tải danh sách giao dịch."
+        }
+    }
+
+    private func reloadMonthlyReport() async {
+        loading = true
+        errorMessage = nil
+        defer { loading = false }
+        do {
+            monthly = try await partnerService.fetchFinanceMonthlyReport(
+                month: selectedMonthlyPeriodId == nil ? selectedMonthlyMonth : nil,
+                periodId: selectedMonthlyPeriodId
+            )
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                onSessionExpired()
+                return
+            }
+            errorMessage = err.message
+        } catch {
+            errorMessage = "Không thể tải báo cáo công nợ theo kỳ."
+        }
+    }
+
+    private func fetchTransactionsPage(page: Int, append: Bool) async throws {
+        let txPage = try await partnerService.fetchFinanceTransactions(
+            periodId: selectedTxPeriodId,
+            month: selectedTxPeriodId == nil ? selectedTxMonth : nil,
+            dueStatus: selectedDueStatus,
+            page: page,
+            pageSize: 25
+        )
+        transactionsPage = txPage.page
+        transactionsTotalPages = txPage.totalPages
+        transactionsTotalCount = txPage.totalCount
+        if append {
+            var merged = transactionItems
+            let seen = Set(merged.map(\.transactionId))
+            for item in txPage.items where !seen.contains(item.transactionId) {
+                merged.append(item)
+            }
+            transactionItems = merged
+        } else {
+            transactionItems = txPage.items
+        }
+    }
+}
+
+struct PartnerFinanceView: View {
+    @StateObject private var viewModel: PartnerFinanceViewModel
     @EnvironmentObject private var themeStore: ThemeStore
-    @State private var selectedTab: Int = 0
-    @State private var selectedMonth: String = PartnerFinanceFormatters.currentYearMonthVn()
-    @State private var overview: PartnerFinanceOverview? = nil
-    @State private var transactions: PartnerFinanceTransactionsPage? = nil
-    @State private var monthly: PartnerFinanceMonthlyReport? = nil
-    @State private var loading: Bool = true
-    @State private var errorMessage: String? = nil
+
+    init(partnerService: PartnerPortalService, onSessionExpired: @escaping () -> Void) {
+        _viewModel = StateObject(
+            wrappedValue: PartnerFinanceViewModel(partnerService: partnerService, onSessionExpired: onSessionExpired)
+        )
+    }
+
+    init(viewModel: PartnerFinanceViewModel) {
+        _viewModel = StateObject(wrappedValue: viewModel)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Chế độ xem", selection: $selectedTab) {
+            Picker("Chế độ xem", selection: $viewModel.selectedTab) {
                 Text("Tổng quan").tag(0)
                 Text("Giao dịch").tag(1)
-                Text("Theo tháng").tag(2)
+                Text(viewModel.periods.isEmpty ? "Theo tháng" : "Theo kỳ").tag(2)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16)
@@ -560,10 +748,16 @@ struct PartnerFinanceView: View {
 
             ScrollView {
                 VStack(spacing: 10) {
-                    if loading {
+                    if viewModel.selectedTab == 1 {
+                        transactionFiltersSection
+                    } else if viewModel.selectedTab == 2 {
+                        monthlyPeriodFiltersSection
+                    }
+
+                    if viewModel.loading {
                         ProgressView().tint(themeStore.palette.primary)
                             .padding(24)
-                    } else if let errorMessage {
+                    } else if let errorMessage = viewModel.errorMessage {
                         Text(errorMessage)
                             .font(.caption)
                             .foregroundStyle(SemanticColors.dangerText)
@@ -571,111 +765,443 @@ struct PartnerFinanceView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
                             .accessibilityIdentifier("partner_finance_error_box")
-                    } else if selectedTab == 0, let ov = overview {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HrpSectionHeading(title: "Số dư Sổ công nợ")
-                            financeRow("HRP còn phải trả", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.payableMinor), color: SemanticColors.successText)
-                            financeRow("Dư ứng theo sổ dự án", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.subLedgerAdvanceMinor), color: SemanticColors.textPrimary)
-                            financeRow("Quỹ ứng chung", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.sharedAdvanceBalanceMinor), color: themeStore.palette.primary)
-                        }
-                        .padding(14)
-                        .hrpCardSurface()
-
-                        ForEach(ov.subLedgers) { ledger in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(ledger.projectDisplayName ?? ledger.ledgerScope)
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(SemanticColors.textPrimary)
-                                Text(PartnerFinanceFormatters.contractTypeLabel(ledger.contractType))
-                                    .font(.caption)
-                                    .foregroundStyle(SemanticColors.textSecondary)
-                                financeRow(
-                                    PartnerFinanceFormatters.directionLabel(ledger.balanceDirection),
-                                    amount: PartnerFinanceFormatters.formatVndMinor(ledger.currentBalanceMinor),
-                                    color: themeStore.palette.primary
-                                )
-                            }
-                            .padding(12)
-                            .hrpCardSurface()
-                        }
-                    } else if selectedTab == 1 {
-                        ForEach(transactions?.items ?? []) { item in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(item.documentNo)
-                                        .font(.caption.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(SemanticColors.textPrimary)
-                                    Spacer()
-                                    Text(item.effectiveDate)
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(SemanticColors.textMuted)
-                                }
-                                Text(item.projectDisplayName ?? item.ledgerScope)
-                                    .font(.caption)
-                                    .foregroundStyle(SemanticColors.textSecondary)
-                                financeRow(item.transactionCategory, amount: PartnerFinanceFormatters.formatVndMinor(item.amountMinor), color: themeStore.palette.primary)
-                            }
-                            .padding(12)
-                            .hrpCardSurface()
-                        }
-                    } else {
-                        HStack {
-                            Button {
-                                selectedMonth = PartnerFinanceFormatters.shiftYearMonth(selectedMonth, delta: -1)
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .frame(width: 44, height: 44)
-                            }
-                            Spacer()
-                            Text("Tháng \(selectedMonth)")
-                                .font(.subheadline.weight(.bold).monospacedDigit())
-                            Spacer()
-                            Button {
-                                selectedMonth = PartnerFinanceFormatters.shiftYearMonth(selectedMonth, delta: 1)
-                            } label: {
-                                Image(systemName: "chevron.right")
-                                    .frame(width: 44, height: 44)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .hrpCardSurface()
-
-                        if let rep = monthly {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HrpSectionHeading(title: "Tổng hợp tháng \(rep.month)")
-                                financeRow("Phát sinh trong tháng", amount: PartnerFinanceFormatters.formatVndMinor(rep.totals.obligationsInMonthMinor), color: SemanticColors.textPrimary)
-                                financeRow("Đã chi trả trong tháng", amount: PartnerFinanceFormatters.formatVndMinor(rep.totals.paidInMonthMinor), color: SemanticColors.successText)
-                                Divider()
-                                financeRow("Cuối kỳ còn phải trả", amount: PartnerFinanceFormatters.formatVndMinor(rep.totals.closingPayableMinor), color: themeStore.palette.primary)
-                            }
-                            .padding(14)
-                            .hrpCardSurface()
-
-                            ForEach(rep.rows) { row in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(row.projectDisplayName) (\(PartnerFinanceFormatters.contractTypeLabel(row.contractType)))")
-                                        .font(.caption.weight(.bold))
-                                    financeRow("Đầu kỳ", amount: PartnerFinanceFormatters.formatVndMinor(row.balanceBeforeMonthMinor), color: SemanticColors.textSecondary)
-                                    financeRow(
-                                        "Cuối kỳ (\(PartnerFinanceFormatters.directionLabel(row.closingDirection)))",
-                                        amount: PartnerFinanceFormatters.formatVndMinor(row.closingBalanceMinor),
-                                        color: SemanticColors.textPrimary
-                                    )
-                                }
-                                .padding(12)
-                                .hrpCardSurface()
-                            }
-                        }
+                    } else if viewModel.selectedTab == 0, let ov = viewModel.overview {
+                        overviewTabContent(ov)
+                    } else if viewModel.selectedTab == 1 {
+                        transactionsTabContent
+                    } else if viewModel.selectedTab == 2, let rep = viewModel.monthly {
+                        monthlyTabContent(rep)
                     }
                 }
                 .padding(16)
             }
             .background(themeStore.palette.background)
+            .refreshable {
+                await viewModel.loadCurrentTab()
+            }
         }
-        .task(id: "\(selectedTab)|\(selectedMonth)") {
-            await load()
+        .task(id: viewModel.selectedTab) {
+            await viewModel.loadCurrentTab()
         }
         .accessibilityIdentifier("partner_finance_screen")
+    }
+
+    @ViewBuilder
+    private func overviewTabContent(_ ov: PartnerFinanceOverview) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                HrpSectionHeading(title: "Số dư Sổ công nợ")
+                Spacer()
+                if let partner = ov.partner {
+                    HrpStatusBadge(
+                        text: PartnerFinanceFormatters.taxTypeLabel(partner.taxType),
+                        containerColor: themeStore.palette.primaryLight,
+                        contentColor: themeStore.palette.primaryDark
+                    )
+                }
+            }
+            if !ov.partnerDisplayName.isEmpty {
+                Text(ov.partnerDisplayName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+            }
+            if let partner = ov.partner {
+                financeRow("Loại thuế áp dụng", amount: PartnerFinanceFormatters.taxTypeLabel(partner.taxType), color: SemanticColors.textPrimary)
+            }
+            financeRow("HRP còn phải trả", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.payableMinor), color: SemanticColors.successText)
+            financeRow("Dư ứng theo sổ dự án", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.subLedgerAdvanceMinor), color: SemanticColors.textPrimary)
+            financeRow("Quỹ ứng chung", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.sharedAdvanceBalanceMinor), color: themeStore.palette.primary)
+
+            if PartnerFinanceFormatters.hasPositiveMinorAmount(ov.summary.overduePayableMinor) || (ov.summary.overdueEntryCount ?? 0) > 0 {
+                overdueSummaryRow(
+                    minor: ov.summary.overduePayableMinor ?? "0",
+                    count: ov.summary.overdueEntryCount
+                )
+            }
+        }
+        .padding(14)
+        .hrpCardSurface()
+
+        ForEach(ov.subLedgers) { ledger in
+            VStack(alignment: .leading, spacing: 5) {
+                Text(ledger.projectDisplayName ?? PartnerFinanceFormatters.ledgerScopeLabel(ledger.ledgerScope))
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                Text(PartnerFinanceFormatters.contractTypeLabel(ledger.contractType))
+                    .font(.caption)
+                    .foregroundStyle(SemanticColors.textSecondary)
+                financeRow(
+                    PartnerFinanceFormatters.directionLabel(ledger.balanceDirection),
+                    amount: PartnerFinanceFormatters.formatVndMinor(ledger.currentBalanceMinor),
+                    color: themeStore.palette.primary
+                )
+                if PartnerFinanceFormatters.hasPositiveMinorAmount(ledger.overduePayableMinor) || (ledger.overdueEntryCount ?? 0) > 0 {
+                    overdueSummaryRow(
+                        minor: ledger.overduePayableMinor ?? "0",
+                        count: ledger.overdueEntryCount
+                    )
+                }
+            }
+            .padding(12)
+            .hrpCardSurface()
+        }
+    }
+
+    @ViewBuilder
+    private var transactionFiltersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !viewModel.periods.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Kỳ công nợ")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(SemanticColors.textSecondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            filterChip(
+                                title: "Tất cả kỳ",
+                                selected: viewModel.selectedTxPeriodId == nil,
+                                id: "finance_tx_period_all"
+                            ) {
+                                Task { await viewModel.selectTxPeriod(nil) }
+                            }
+                            ForEach(viewModel.periods) { period in
+                                filterChip(
+                                    title: period.label,
+                                    selected: viewModel.selectedTxPeriodId == period.periodId,
+                                    id: "finance_tx_period_\(period.periodId)"
+                                ) {
+                                    Task { await viewModel.selectTxPeriod(period.periodId) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Trạng thái hạn")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(PartnerFinanceFormatters.dueStatusFilterOptions, id: \.value) { opt in
+                            filterChip(
+                                title: opt.label,
+                                selected: viewModel.selectedDueStatus == opt.value,
+                                id: "finance_tx_due_\(opt.value)"
+                            ) {
+                                Task { await viewModel.selectDueStatus(opt.value) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .hrpCardSurface()
+    }
+
+    @ViewBuilder
+    private var transactionsTabContent: some View {
+        if viewModel.transactionItems.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.title3)
+                    .foregroundStyle(SemanticColors.textMuted)
+                Text("Chưa có giao dịch")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity)
+            .hrpCardSurface()
+            .accessibilityIdentifier("partner_finance_tx_empty")
+        } else {
+            HStack {
+                Text("Đang hiển thị \(viewModel.transactionItems.count) / \(viewModel.transactionsTotalCount) giao dịch")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 2)
+
+            ForEach(viewModel.transactionItems) { item in
+                transactionCard(item)
+            }
+
+            if viewModel.canLoadMoreTransactions {
+                HrpLoadMoreButton(
+                    title: "Tải thêm giao dịch",
+                    isLoading: viewModel.isLoadingMoreTransactions
+                ) {
+                    Task { await viewModel.loadMoreTransactions() }
+                }
+                .accessibilityIdentifier("partner_finance_tx_load_more")
+            }
+        }
+    }
+
+    private func transactionCard(_ item: PartnerFinanceTransactionItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(item.documentNo)
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(SemanticColors.textPrimary)
+                if item.isReversed {
+                    HrpStatusBadge(
+                        text: "Đã đảo",
+                        containerColor: SemanticColors.dangerBg,
+                        contentColor: SemanticColors.dangerText,
+                        borderColor: SemanticColors.dangerBorder
+                    )
+                }
+                Spacer()
+                Text(AttendanceDateUtils.formatIsoDateVi(item.effectiveDate))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(SemanticColors.textMuted)
+            }
+
+            HStack(spacing: 6) {
+                Text(item.projectDisplayName ?? PartnerFinanceFormatters.ledgerScopeLabel(item.ledgerScope))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                if let contractType = item.contractType?.nilIfEmpty {
+                    Text("· \(PartnerFinanceFormatters.contractTypeLabel(contractType))")
+                        .font(.caption2)
+                        .foregroundStyle(SemanticColors.textMuted)
+                }
+            }
+
+            financeRow(
+                PartnerFinanceFormatters.transactionTypeLabel(
+                    item.transactionType,
+                    category: item.transactionCategory,
+                    sourceKind: item.sourceKind
+                ),
+                amount: PartnerFinanceFormatters.formatVndMinor(item.amountMinor),
+                color: themeStore.palette.primary
+            )
+
+            if let taxType = item.taxType {
+                financeRow("Loại thuế", amount: PartnerFinanceFormatters.taxTypeLabel(taxType), color: SemanticColors.textPrimary)
+            }
+
+            if let refNo = item.referenceDocumentNo?.nilIfEmpty {
+                financeRow("Chứng từ tham chiếu", amount: refNo, color: SemanticColors.textSecondary)
+            }
+
+            if item.isReversed, let revNo = item.reversedDocumentNo?.nilIfEmpty {
+                financeRow("Chứng từ đảo", amount: revNo, color: SemanticColors.dangerText)
+            }
+
+            if item.dueDate != nil || item.dueStatus != nil {
+                HStack(spacing: 8) {
+                    if let due = item.dueDate?.nilIfEmpty {
+                        Text("Hạn phải trả: \(AttendanceDateUtils.formatIsoDateVi(due))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(SemanticColors.textSecondary)
+                    }
+                    Spacer()
+                    if let dueLabel = PartnerFinanceFormatters.dueStatusLabel(item.dueStatus, overdueDays: item.overdueDays) {
+                        let style = dueStatusBadgeColors(item.dueStatus)
+                        HrpStatusBadge(
+                            text: dueLabel,
+                            containerColor: style.bg,
+                            contentColor: style.fg,
+                            borderColor: style.border
+                        )
+                    }
+                }
+            }
+
+            if PartnerFinanceFormatters.hasPositiveMinorAmount(item.remainingPayableMinor) {
+                let isOverdue = item.dueStatus?.uppercased() == "OVERDUE"
+                financeRow(
+                    isOverdue ? "Nợ quá hạn còn lại" : "Còn phải trả",
+                    amount: PartnerFinanceFormatters.formatVndMinor(item.remainingPayableMinor ?? "0"),
+                    color: isOverdue ? SemanticColors.dangerText : SemanticColors.textPrimary
+                )
+            }
+        }
+        .padding(12)
+        .hrpCardSurface()
+        .accessibilityIdentifier("partner_finance_tx_item_\(item.transactionId)")
+    }
+
+    @ViewBuilder
+    private var monthlyPeriodFiltersSection: some View {
+        VStack(spacing: 8) {
+            if !viewModel.periods.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Chọn kỳ công nợ")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(SemanticColors.textSecondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            filterChip(
+                                title: "Theo tháng",
+                                selected: viewModel.selectedMonthlyPeriodId == nil,
+                                id: "finance_monthly_mode_month"
+                            ) {
+                                Task { await viewModel.selectMonthlyPeriod(nil) }
+                            }
+                            ForEach(viewModel.periods) { period in
+                                filterChip(
+                                    title: period.label,
+                                    selected: viewModel.selectedMonthlyPeriodId == period.periodId,
+                                    id: "finance_monthly_period_\(period.periodId)"
+                                ) {
+                                    Task { await viewModel.selectMonthlyPeriod(period.periodId) }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+                .hrpCardSurface()
+            }
+
+            if viewModel.selectedMonthlyPeriodId == nil {
+                HStack {
+                    Button {
+                        Task { await viewModel.shiftMonthlyMonth(delta: -1) }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .frame(width: 44, height: 44)
+                    }
+                    Spacer()
+                    Text("Tháng \(viewModel.selectedMonthlyMonth)")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                    Spacer()
+                    Button {
+                        Task { await viewModel.shiftMonthlyMonth(delta: 1) }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .frame(width: 44, height: 44)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .hrpCardSurface()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func monthlyTabContent(_ rep: PartnerFinanceMonthlyReport) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                HrpSectionHeading(title: PartnerFinanceFormatters.formatMonthlyReportHeading(rep))
+                Spacer()
+                if let statusLabel = PartnerFinanceFormatters.periodStatusLabel(rep.period?.status) {
+                    let isOpen = rep.period?.status?.uppercased() == "OPEN"
+                    HrpStatusBadge(
+                        text: statusLabel,
+                        containerColor: isOpen ? SemanticColors.successBg : SemanticColors.surfaceMuted,
+                        contentColor: isOpen ? SemanticColors.successText : SemanticColors.textSecondary,
+                        borderColor: isOpen ? SemanticColors.successBorder : SemanticColors.borderSubtle
+                    )
+                }
+            }
+            if let range = PartnerFinanceFormatters.formatIsoDateRangeVi(
+                startDate: rep.period?.startDate,
+                endDate: rep.period?.endDate
+            ) {
+                Text("Khoảng ngày: \(range)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(SemanticColors.textSecondary)
+            }
+            if let partner = rep.partner ?? viewModel.overview?.partner {
+                financeRow("Loại thuế áp dụng", amount: PartnerFinanceFormatters.taxTypeLabel(partner.taxType), color: SemanticColors.textPrimary)
+            }
+            financeRow("Phát sinh trong kỳ", amount: PartnerFinanceFormatters.formatVndMinor(rep.totals.obligationsInMonthMinor), color: SemanticColors.textPrimary)
+            financeRow("Đã chi trả trong kỳ", amount: PartnerFinanceFormatters.formatVndMinor(rep.totals.paidInMonthMinor), color: SemanticColors.successText)
+            Divider()
+            financeRow("Cuối kỳ còn phải trả", amount: PartnerFinanceFormatters.formatVndMinor(rep.totals.closingPayableMinor), color: themeStore.palette.primary)
+            if PartnerFinanceFormatters.hasPositiveMinorAmount(rep.totals.overduePayableMinor) || (rep.totals.overdueEntryCount ?? 0) > 0 {
+                overdueSummaryRow(
+                    minor: rep.totals.overduePayableMinor ?? "0",
+                    count: rep.totals.overdueEntryCount
+                )
+            }
+        }
+        .padding(14)
+        .hrpCardSurface()
+
+        ForEach(rep.rows) { row in
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(row.projectDisplayName) (\(PartnerFinanceFormatters.contractTypeLabel(row.contractType)))")
+                    .font(.caption.weight(.bold))
+                financeRow("Đầu kỳ", amount: PartnerFinanceFormatters.formatVndMinor(row.balanceBeforeMonthMinor), color: SemanticColors.textSecondary)
+                financeRow(
+                    "Cuối kỳ (\(PartnerFinanceFormatters.directionLabel(row.closingDirection)))",
+                    amount: PartnerFinanceFormatters.formatVndMinor(row.closingBalanceMinor),
+                    color: SemanticColors.textPrimary
+                )
+                if PartnerFinanceFormatters.hasPositiveMinorAmount(row.overduePayableMinor) || (row.overdueEntryCount ?? 0) > 0 {
+                    overdueSummaryRow(
+                        minor: row.overduePayableMinor ?? "0",
+                        count: row.overdueEntryCount
+                    )
+                }
+            }
+            .padding(12)
+            .hrpCardSurface()
+        }
+    }
+
+    private func filterChip(title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticsManager.selection()
+            action()
+        } label: {
+            Text(title)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(selected ? .white : SemanticColors.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    selected ? themeStore.palette.primary : SemanticColors.surfaceMuted,
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().stroke(selected ? themeStore.palette.primary : SemanticColors.borderSubtle, lineWidth: 0.7)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
+    private func overdueSummaryRow(minor: String, count: Int?) -> some View {
+        let countSuffix = (count ?? 0) > 0 ? " (\(count!) khoản)" : ""
+        return HStack {
+            Text("Nợ quá hạn\(countSuffix)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SemanticColors.dangerText)
+            Spacer()
+            Text(PartnerFinanceFormatters.formatVndMinor(minor))
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(SemanticColors.dangerText)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous)
+                .stroke(SemanticColors.dangerBorder, lineWidth: 0.7)
+        )
+    }
+
+    private func dueStatusBadgeColors(_ rawStatus: String?) -> (bg: Color, fg: Color, border: Color) {
+        switch rawStatus?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "OVERDUE":
+            return (SemanticColors.dangerBg, SemanticColors.dangerText, SemanticColors.dangerBorder)
+        case "DUE_TODAY", "UPCOMING":
+            return (SemanticColors.warningBg, SemanticColors.warningText, SemanticColors.warningBorder)
+        case "PAID":
+            return (SemanticColors.successBg, SemanticColors.successText, SemanticColors.successBorder)
+        default:
+            return (SemanticColors.surfaceMuted, SemanticColors.textSecondary, SemanticColors.borderSubtle)
+        }
     }
 
     private func financeRow(_ label: String, amount: String, color: Color) -> some View {
@@ -687,31 +1213,6 @@ struct PartnerFinanceView: View {
             Text(amount)
                 .font(.caption.weight(.bold).monospacedDigit())
                 .foregroundStyle(color)
-        }
-    }
-
-    @MainActor
-    private func load() async {
-        loading = true
-        errorMessage = nil
-        defer { loading = false }
-        do {
-            switch selectedTab {
-            case 0:
-                overview = try await partnerService.fetchFinanceOverview()
-            case 1:
-                transactions = try await partnerService.fetchFinanceTransactions(page: 1)
-            default:
-                monthly = try await partnerService.fetchFinanceMonthlyReport(month: selectedMonth)
-            }
-        } catch let err as PortalApiError {
-            if err.isSessionExpired {
-                onSessionExpired()
-                return
-            }
-            errorMessage = err.message
-        } catch {
-            errorMessage = "Không thể tải Sổ công nợ."
         }
     }
 }
