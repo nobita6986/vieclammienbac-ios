@@ -1,0 +1,137 @@
+import Foundation
+
+final class PortalAuthService {
+    private let httpClient: PortalHttpClient
+
+    init(httpClient: PortalHttpClient) {
+        self.httpClient = httpClient
+    }
+
+    var hasStoredSessionCookies: Bool {
+        httpClient.cookieStore.hasCookies(forBaseUrl: httpClient.normalizedBaseUrl)
+    }
+
+    func loginWorker(rawCccd: String, password: String) async throws -> PortalActor {
+        guard let cccd = PortalAuthContract.normalizeWorkerCccd(rawCccd) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "WORKER_CCCD_INVALID",
+                message: "Số CCCD phải gồm đúng 12 chữ số (giữ nguyên số 0 ở đầu)."
+            )
+        }
+        guard !password.isEmpty else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "AUTH_REQUEST_INVALID",
+                message: "Vui lòng nhập mật khẩu."
+            )
+        }
+        let payload: [String: Any] = [
+            "email": cccd,
+            "password": password,
+            "login_mode": "worker"
+        ]
+        let (_, json) = try await httpClient.postJson("/api/auth/login", bodyJson: payload, step: "auth_login_worker")
+        var actor = try PortalAuthContract.parseActorEnvelope(json)
+        if var worker = actor.workerAccount {
+            let resolvedPlain = worker.cccdPlain ?? cccd
+            httpClient.cookieStore.saveWorkerCccd(
+                baseUrlOrHost: httpClient.normalizedBaseUrl,
+                appUserId: actor.appUserId,
+                cccdLast4: worker.cccdLast4,
+                cccdPlain: resolvedPlain
+            )
+            worker.cccdPlain = resolvedPlain
+            actor.workerAccount = worker
+        }
+        return actor
+    }
+
+    func loginPartner(rawPartnerCode: String, password: String) async throws -> PortalActor {
+        let code = rawPartnerCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard PortalAuthContract.isValidPartnerCode(code) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "AUTH_REQUEST_INVALID",
+                message: "Mã Vendor / CTV không hợp lệ."
+            )
+        }
+        guard !password.isEmpty else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "AUTH_REQUEST_INVALID",
+                message: "Vui lòng nhập mật khẩu."
+            )
+        }
+        let payload: [String: Any] = [
+            "email": code,
+            "password": password,
+            "login_mode": "partner"
+        ]
+        let (_, json) = try await httpClient.postJson("/api/auth/login", bodyJson: payload, step: "auth_login_partner")
+        return try PortalAuthContract.parseActorEnvelope(json)
+    }
+
+    func fetchSession() async throws -> PortalActor? {
+        do {
+            let json = try await httpClient.getJson("/api/auth/session", step: "auth_session")
+            var actor = try PortalAuthContract.parseActorEnvelope(json)
+            if var worker = actor.workerAccount, worker.cccdPlain?.nilIfEmpty == nil {
+                if let cached = httpClient.cookieStore.loadWorkerCccd(
+                    baseUrlOrHost: httpClient.normalizedBaseUrl,
+                    appUserId: actor.appUserId,
+                    cccdLast4: worker.cccdLast4
+                ) {
+                    worker.cccdPlain = cached
+                    actor.workerAccount = worker
+                }
+            }
+            return actor
+        } catch let apiErr as PortalApiError {
+            if apiErr.isSessionExpired || apiErr.isForbidden {
+                httpClient.cookieStore.clearHost(httpClient.normalizedBaseUrl)
+                return nil
+            }
+            throw apiErr
+        }
+    }
+
+    func logout() async {
+        _ = try? await httpClient.postJson("/api/auth/logout", bodyJson: nil, step: "auth_logout")
+        httpClient.cookieStore.clearHost(httpClient.normalizedBaseUrl)
+    }
+
+    func changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String
+    ) async throws {
+        guard !currentPassword.isEmpty else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "PASSWORD_CHANGE_INVALID",
+                message: "Vui lòng nhập mật khẩu hiện tại."
+            )
+        }
+        guard newPassword.count >= 8 else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "PASSWORD_CHANGE_INVALID",
+                message: "Mật khẩu mới phải có ít nhất 8 ký tự."
+            )
+        }
+        guard newPassword == confirmPassword else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "PASSWORD_CHANGE_INVALID",
+                message: "Xác nhận mật khẩu mới không khớp."
+            )
+        }
+        let payload: [String: Any] = [
+            "currentPassword": currentPassword,
+            "newPassword": newPassword,
+            "confirmPassword": confirmPassword
+        ]
+        _ = try await httpClient.postJson("/api/auth/change-password", bodyJson: payload, step: "auth_change_password")
+    }
+}

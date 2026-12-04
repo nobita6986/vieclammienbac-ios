@@ -1,0 +1,322 @@
+import Foundation
+
+enum PortalRole: String, Equatable {
+    case worker = "NLĐ"
+    case vendor = "Vendor"
+    case collaborator = "CTV"
+
+    var badgeLabel: String { rawValue }
+}
+
+struct WorkerAccountInfo: Equatable {
+    let cccdMasked: String
+    let cccdLast4: String
+    let accountState: String
+    let mustChangePassword: Bool
+    let verifiedEpisodeCount: Int
+    var cccdPlain: String?
+
+    var cccdDisplay: String {
+        if let plain = cccdPlain?.nilIfEmpty {
+            return plain
+        }
+        return cccdMasked
+    }
+}
+
+struct PartnerAccountInfo: Equatable {
+    let partnerKind: String
+    let partnerCode: String
+    let accountState: String
+    let mustChangePassword: Bool
+}
+
+struct PortalActor: Equatable {
+    let appUserId: String
+    var displayName: String
+    var workerAccount: WorkerAccountInfo?
+    var partnerAccount: PartnerAccountInfo?
+
+    var isWorker: Bool { workerAccount != nil && partnerAccount == nil }
+
+    var isVendor: Bool { partnerAccount?.partnerKind == "VENDOR" }
+    var isCollaborator: Bool { partnerAccount?.partnerKind == "COLLABORATOR" }
+    var isPartner: Bool { isVendor || isCollaborator }
+
+    var role: PortalRole? {
+        if isWorker { return .worker }
+        if isVendor { return .vendor }
+        if isCollaborator { return .collaborator }
+        return nil
+    }
+
+    var mustChangePassword: Bool {
+        workerAccount?.mustChangePassword == true || partnerAccount?.mustChangePassword == true
+    }
+
+    var headerSubtitle: String? {
+        guard let role else { return nil }
+        return "\(role.badgeLabel) · \(displayName)"
+    }
+}
+
+enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
+    case jobs
+    case intro
+    case contact
+    case login
+
+    // Worker ("NLĐ")
+    case workerAttendance = "worker_attendance"
+    case workerEpisodes = "worker_history"
+    case workerPayroll = "worker_payroll"
+    case workerProfile = "worker_profile"
+
+    // Vendor
+    case partnerRecruitment = "partner_recruitment"
+    case partnerWorkers = "partner_workers"
+    case partnerFinance = "partner_finance"
+
+    // Shared Partner (Vendor + CTV)
+    case partnerProfile = "partner_profile"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .jobs: return "Việc làm"
+        case .intro: return "Giới thiệu"
+        case .contact: return "Liên hệ"
+        case .login: return "Đăng nhập"
+        case .workerAttendance: return "Chấm công"
+        case .workerEpisodes: return "Lịch sử"
+        case .workerPayroll: return "Bảng lương"
+        case .workerProfile: return "Hồ sơ"
+        case .partnerRecruitment: return "Tuyển dụng"
+        case .partnerWorkers: return "NLĐ"
+        case .partnerFinance: return "Công nợ"
+        case .partnerProfile: return "Hồ sơ"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .jobs: return "briefcase"
+        case .intro: return "info.circle"
+        case .contact: return "phone"
+        case .login: return "rectangle.portrait.and.arrow.right"
+        case .workerAttendance: return "clock.badge.checkmark"
+        case .workerEpisodes: return "clock.arrow.circlepath"
+        case .workerPayroll: return "wallet.pass"
+        case .workerProfile: return "person.text.rectangle"
+        case .partnerRecruitment: return "chart.bar"
+        case .partnerWorkers: return "person.3"
+        case .partnerFinance: return "wallet.pass"
+        case .partnerProfile: return "person.text.rectangle"
+        }
+    }
+
+    var selectedSystemImage: String {
+        switch self {
+        case .jobs: return "briefcase.fill"
+        case .intro: return "info.circle.fill"
+        case .contact: return "phone.fill"
+        case .login: return "rectangle.portrait.and.arrow.right.fill"
+        case .workerAttendance: return "clock.badge.checkmark.fill"
+        case .workerEpisodes: return "clock.arrow.circlepath"
+        case .workerPayroll: return "wallet.pass.fill"
+        case .workerProfile: return "person.text.rectangle.fill"
+        case .partnerRecruitment: return "chart.bar.fill"
+        case .partnerWorkers: return "person.3.fill"
+        case .partnerFinance: return "wallet.pass.fill"
+        case .partnerProfile: return "person.text.rectangle.fill"
+        }
+    }
+}
+
+enum DeepLinkDecision: Equatable {
+    case openTab(PortalAppTab)
+    case denied(fallbackTab: PortalAppTab, message: String)
+}
+
+enum PortalRouteGuard {
+    static func tabsForRole(_ actor: PortalActor?) -> [PortalAppTab] {
+        guard let actor else {
+            return [.jobs, .intro, .contact, .login]
+        }
+        if actor.isWorker {
+            return [.jobs, .workerPayroll, .workerAttendance, .workerEpisodes, .workerProfile]
+        }
+        if actor.isVendor {
+            return [.jobs, .partnerRecruitment, .partnerWorkers, .partnerFinance, .partnerProfile]
+        }
+        if actor.isCollaborator {
+            return [.jobs, .partnerProfile, .intro, .contact]
+        }
+        return [.jobs]
+    }
+
+    static func defaultLandingTab(_ actor: PortalActor?) -> PortalAppTab {
+        guard let actor else { return .jobs }
+        if actor.isWorker { return .workerAttendance }
+        if actor.isVendor { return .partnerRecruitment }
+        if actor.isCollaborator { return .partnerProfile }
+        return .jobs
+    }
+
+    static func resolveDeepLink(_ rawPath: String?, actor: PortalActor?) -> DeepLinkDecision {
+        let strippedQuery = (rawPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "?", maxSplits: 1)
+            .first
+            .map(String.init) ?? ""
+        var clean = strippedQuery.lowercased()
+        while clean.count > 1 && clean.hasSuffix("/") {
+            clean.removeLast()
+        }
+
+        if clean.isEmpty || clean == "/" || clean.hasPrefix("/viec-lam") {
+            return .openTab(.jobs)
+        }
+        if clean == "/gioi-thieu" {
+            return .openTab(.intro)
+        }
+        if clean == "/lien-he" {
+            return .openTab(.contact)
+        }
+        if clean == "/login" {
+            return .openTab(actor == nil ? .login : defaultLandingTab(actor))
+        }
+
+        if clean.hasPrefix("/worker") {
+            guard let actor else {
+                return .denied(fallbackTab: .login, message: "Vui lòng đăng nhập tài khoản NLĐ để tiếp tục.")
+            }
+            guard actor.isWorker else {
+                return .denied(
+                    fallbackTab: defaultLandingTab(actor),
+                    message: "Tài khoản này không có quyền truy cập khu vực NLĐ."
+                )
+            }
+            if clean.hasPrefix("/worker/attendance") {
+                return .openTab(.workerAttendance)
+            }
+            if clean.hasPrefix("/worker/history") || clean.hasPrefix("/worker/episodes") {
+                return .openTab(.workerEpisodes)
+            }
+            if clean.hasPrefix("/worker/payroll") || clean.hasPrefix("/worker/salary-advances") {
+                return .openTab(.workerPayroll)
+            }
+            return .openTab(.workerProfile)
+        }
+
+        if clean.hasPrefix("/partner") {
+            guard let actor else {
+                return .denied(fallbackTab: .login, message: "Vui lòng đăng nhập tài khoản Vendor / CTV để tiếp tục.")
+            }
+            guard actor.isPartner else {
+                return .denied(
+                    fallbackTab: defaultLandingTab(actor),
+                    message: "Tài khoản NLĐ không có quyền truy cập cổng Đối tác."
+                )
+            }
+            let isVendorOnlyRoute = clean.hasPrefix("/partner/finance")
+                || clean.hasPrefix("/partner/recruitment")
+                || clean.hasPrefix("/partner/workers")
+            if actor.isCollaborator && isVendorOnlyRoute {
+                return .denied(fallbackTab: .partnerProfile, message: "Tài khoản CTV không có quyền truy cập mục này.")
+            }
+            if clean.hasPrefix("/partner/finance") {
+                return .openTab(.partnerFinance)
+            }
+            if clean.hasPrefix("/partner/recruitment") {
+                return .openTab(.partnerRecruitment)
+            }
+            if clean.hasPrefix("/partner/workers") {
+                return .openTab(.partnerWorkers)
+            }
+            return .openTab(.partnerProfile)
+        }
+
+        return .denied(
+            fallbackTab: defaultLandingTab(actor),
+            message: "Trang này không khả dụng trên app Việc làm HRPartner."
+        )
+    }
+}
+
+enum PortalAuthContract {
+    private static let cccdRegex = try! NSRegularExpression(pattern: "^[0-9]{12}$")
+    private static let partnerCodeRegex = try! NSRegularExpression(pattern: "^[a-z0-9][a-z0-9._-]{0,63}$")
+
+    static func normalizeWorkerCccd(_ raw: String) -> String? {
+        let cleaned = raw.replacingOccurrences(of: "[\\s.-]+", with: "", options: .regularExpression)
+        let range = NSRange(location: 0, length: cleaned.utf16.count)
+        guard cccdRegex.firstMatch(in: cleaned, range: range) != nil else { return nil }
+        return cleaned
+    }
+
+    static func isValidPartnerCode(_ raw: String) -> Bool {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard normalized != "__system_vendor__" else { return false }
+        let range = NSRange(location: 0, length: normalized.utf16.count)
+        return partnerCodeRegex.firstMatch(in: normalized, range: range) != nil
+    }
+
+    static func parseActorEnvelope(_ json: [String: Any]) throws -> PortalActor {
+        guard (json["ok"] as? Bool) == true else {
+            throw PortalApiError(statusCode: 200, backendCode: "CONTRACT_INVALID", message: "Phản hồi xác thực không hợp lệ.")
+        }
+        guard let actorObj = json["actor"] as? [String: Any] else {
+            throw PortalApiError(statusCode: 200, backendCode: "ACTOR_MISSING", message: "Thiếu thông tin tài khoản từ máy chủ.")
+        }
+        let appUserId = (actorObj["app_user_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let displayName = (actorObj["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !appUserId.isEmpty, !displayName.isEmpty else {
+            throw PortalApiError(statusCode: 200, backendCode: "ACTOR_INVALID", message: "Thông tin tài khoản không hợp lệ.")
+        }
+
+        let workerObj = actorObj["worker_account"] as? [String: Any]
+        let partnerObj = actorObj["partner_account"] as? [String: Any]
+
+        if (workerObj != nil && partnerObj != nil) || (workerObj == nil && partnerObj == nil) {
+            throw PortalApiError(
+                statusCode: 403,
+                backendCode: "ACCOUNT_NOT_AVAILABLE",
+                message: "Tài khoản HRP nội bộ vui lòng đăng nhập trên ứng dụng HRP BI."
+            )
+        }
+
+        var worker: WorkerAccountInfo?
+        if let w = workerObj {
+            worker = WorkerAccountInfo(
+                cccdMasked: (w["cccd_masked"] as? String)?.nilIfEmpty ?? "************",
+                cccdLast4: (w["cccd_last4"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+                accountState: (w["account_state"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "ACTIVE",
+                mustChangePassword: (w["must_change_password"] as? Bool) ?? false,
+                verifiedEpisodeCount: (w["verified_episode_count"] as? Int) ?? 0,
+                cccdPlain: (w["cccd"] as? String)?.nilIfEmpty
+            )
+        }
+
+        var partner: PartnerAccountInfo?
+        if let p = partnerObj {
+            let kind = ((p["partner_kind"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard kind == "VENDOR" || kind == "COLLABORATOR" else {
+                throw PortalApiError(statusCode: 403, backendCode: "ACCOUNT_NOT_AVAILABLE", message: "Loại đối tác không hợp lệ.")
+            }
+            partner = PartnerAccountInfo(
+                partnerKind: kind,
+                partnerCode: ((p["partner_code"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                accountState: ((p["account_state"] as? String) ?? "ACTIVE").trimmingCharacters(in: .whitespacesAndNewlines),
+                mustChangePassword: (p["must_change_password"] as? Bool) ?? false
+            )
+        }
+
+        return PortalActor(
+            appUserId: appUserId,
+            displayName: displayName,
+            workerAccount: worker,
+            partnerAccount: partner
+        )
+    }
+}

@@ -1,0 +1,289 @@
+name: iOS CI & TestFlight Release (Việc làm HRPartner)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "V1.*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Tag phiên bản phát hành (để trống = tự lấy từ project.yml + ngày hiện tại)"
+        required: false
+        default: ""
+      build_number:
+        description: "Số thứ tự build TestFlight (để trống = lấy CURRENT_PROJECT_VERSION từ project.yml)"
+        required: false
+        default: ""
+      scheme:
+        description: "Scheme cần đóng gói IPA (ViecLamHRPartner hoặc ViecLamHRPartner-UAT)"
+        required: false
+        default: "ViecLamHRPartner-UAT"
+      upload_to_testflight:
+        description: "Đẩy bản build lên TestFlight / App Store Connect (true/false)"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-build-and-test:
+    name: "Build, Unit Tests & UAT/TestFlight"
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    env:
+      APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & macOS environment
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: Install XcodeGen & generate Xcode project
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          ls -la ViecLamHRPartner.xcodeproj
+
+      - name: Select available iPhone Simulator
+        id: simulator
+        run: |
+          SIM_UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          devices = data.get("devices", {})
+          candidates = []
+          for runtime, dev_list in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              for d in dev_list:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((runtime, d["udid"], d["name"]))
+          if not candidates:
+              sys.exit(1)
+          candidates.sort(key=lambda x: x[0], reverse=True)
+          print(candidates[0][1])
+          ')
+          echo "Selected Simulator UDID: $SIM_UDID"
+          echo "udid=$SIM_UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Run Unit Tests on iOS Simulator (ViecLamHRPartnerTests)
+        run: |
+          xcodebuild test \
+            -project ViecLamHRPartner.xcodeproj \
+            -scheme ViecLamHRPartner \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
+            -derivedDataPath build/DerivedDataTest \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Build ViecLamHRPartner-UAT (https://x-ai.click) Unsigned
+        run: |
+          xcodebuild build \
+            -project ViecLamHRPartner.xcodeproj \
+            -scheme ViecLamHRPartner-UAT \
+            -destination "generic/platform=iOS" \
+            -configuration UAT \
+            -derivedDataPath build/DerivedData-UAT \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Build ViecLamHRPartner (Release - https://hrpartner.vn) Unsigned
+        run: |
+          xcodebuild build \
+            -project ViecLamHRPartner.xcodeproj \
+            -scheme ViecLamHRPartner \
+            -destination "generic/platform=iOS" \
+            -configuration Release \
+            -derivedDataPath build/DerivedData-Release \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Check if Apple Developer Secrets are configured
+        id: check_secrets
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/V1.')
+        run: |
+          if [ -n "$APPLE_CERTIFICATE_BASE64" ] && \
+             [ -n "$APPLE_CERTIFICATE_PASSWORD" ] && \
+             [ -n "$APPLE_PROVISIONING_PROFILE_BASE64" ] && \
+             [ -n "$APP_STORE_CONNECT_API_KEY_ID" ] && \
+             [ -n "$APP_STORE_CONNECT_ISSUER_ID" ] && \
+             [ -n "$APP_STORE_CONNECT_API_KEY_BASE64" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Notice: Apple Developer Secrets are not yet configured on vieclammienbac-ios."
+          fi
+
+      - name: Resolve Version & Import Signing & Export IPA + Upload TestFlight
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          PROJECT_MARKETING_VER=$(awk -F'"' '/MARKETING_VERSION:/ {print $2; exit}' project.yml)
+          PROJECT_BUILD_NUM=$(awk -F'"' '/CURRENT_PROJECT_VERSION:/ {print $2; exit}' project.yml)
+          TODAY=$(TZ=Asia/Ho_Chi_Minh date +"%d%m%Y")
+          RAW_TAG="${{ inputs.version_tag }}"
+          if [ -z "$RAW_TAG" ]; then
+            RAW_TAG="V${PROJECT_MARKETING_VER:-1.0.10}.${TODAY}"
+          fi
+          BUILD_NUM="${{ inputs.build_number }}"
+          if [ -z "$BUILD_NUM" ]; then
+            BUILD_NUM="${PROJECT_BUILD_NUM:-10}"
+          fi
+          SCHEME_NAME="${{ inputs.scheme != '' && inputs.scheme || 'ViecLamHRPartner-UAT' }}"
+          ARCHIVE_CONFIG="Release"
+          if [ "$SCHEME_NAME" = "ViecLamHRPartner-UAT" ]; then
+            ARCHIVE_CONFIG="UAT"
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/vlmb-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/dist_cert.p12"
+          PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
+          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
+
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          echo "$APPLE_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+          SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Apple Distribution|iPhone Distribution/ {print $2; exit}')
+          if [ -z "$SIGNING_IDENTITY" ]; then
+            echo "Error: No Apple Distribution or iPhone Distribution signing identity found in keychain." >&2
+            exit 1
+          fi
+
+          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$PROFILE_PLIST")
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print TeamIdentifier:0" "$PROFILE_PLIST")
+          APP_ID=$(/usr/libexec/PlistBuddy -c "Print Entitlements:application-identifier" "$PROFILE_PLIST")
+          BUNDLE_ID="${APP_ID#${TEAM_ID}.}"
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+          ARCHIVE_PATH="$RUNNER_TEMP/ViecLamHRPartner.xcarchive"
+          EXPORT_DIR="$RUNNER_TEMP/export"
+          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          cat <<EOF | sed 's/^          //' > "$EXPORT_PLIST"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>method</key>
+              <string>app-store-connect</string>
+              <key>teamID</key>
+              <string>${TEAM_ID}</string>
+              <key>signingStyle</key>
+              <string>manual</string>
+              <key>signingCertificate</key>
+              <string>${SIGNING_IDENTITY}</string>
+              <key>uploadSymbols</key>
+              <true/>
+              <key>provisioningProfiles</key>
+              <dict>
+                  <key>${BUNDLE_ID}</key>
+                  <string>${PROFILE_NAME}</string>
+              </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild archive \
+            -project ViecLamHRPartner.xcodeproj \
+            -scheme "$SCHEME_NAME" \
+            -configuration "$ARCHIVE_CONFIG" \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE_PATH" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            MARKETING_VERSION="${PROJECT_MARKETING_VER:-1.0.10}" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUM" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            PROVISIONING_PROFILE="$PROFILE_UUID"
+
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportOptionsPlist "$EXPORT_PLIST" \
+            -exportPath "$EXPORT_DIR"
+
+          FOUND_IPA=$(find "$EXPORT_DIR" -name "*.ipa" | head -n 1)
+          if [ -z "$FOUND_IPA" ]; then
+            echo "Error: No exported .ipa found in $EXPORT_DIR" >&2
+            exit 1
+          fi
+          mkdir -p build/ipa
+          cp "$FOUND_IPA" "build/ipa/${RAW_TAG}-${SCHEME_NAME}.ipa"
+
+          if [ "${{ inputs.upload_to_testflight }}" != "false" ]; then
+            mkdir -p "$HOME/.appstoreconnect/private_keys"
+            KEY_FILE="$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+            echo "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$KEY_FILE"
+            chmod 600 "$KEY_FILE"
+            UPLOAD_OK=false
+            for attempt in 1 2 3; do
+              echo "Uploading $FOUND_IPA to TestFlight (attempt $attempt/3)..."
+              if xcrun altool --upload-app --type ios -f "$FOUND_IPA" --apiKey "$APP_STORE_CONNECT_API_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID" --verbose; then
+                UPLOAD_OK=true
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                sleep 15
+              fi
+            done
+            if [ "$UPLOAD_OK" != "true" ]; then
+              echo "Error: TestFlight upload failed after 3 attempts." >&2
+              exit 1
+            fi
+          fi
+
+      - name: Upload signed IPA artifact
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ViecLamHRPartner-ipa
+          path: build/ipa/*.ipa
+          retention-days: 14
+
+      - name: Cleanup signing artifacts
+        if: always()
+        run: |
+          if [ -n "${RUNNER_TEMP:-}" ] && [ -f "$RUNNER_TEMP/vlmb-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/vlmb-signing.keychain-db" || true
+          fi
+          rm -f "${RUNNER_TEMP:-/tmp}/vlmb-signing.keychain-db" "${RUNNER_TEMP:-/tmp}/dist_cert.p12"
+          if [ -n "${APP_STORE_CONNECT_API_KEY_ID:-}" ]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          fi

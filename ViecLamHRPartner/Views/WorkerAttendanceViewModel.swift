@@ -1,0 +1,518 @@
+import CoreLocation
+import Foundation
+import UIKit
+
+@MainActor
+final class WorkerAttendanceViewModel: ObservableObject {
+    @Published var attContext: WorkerAttendanceContext? = nil
+    @Published var selectedEntryId: String? = nil
+    @Published var historyItems: [WorkerAttendanceHistoryItem] = []
+    @Published var historyPage: Int = 1
+    @Published var historyHasMore: Bool = false
+    @Published var selectedHistoryDateIso: String? = nil
+
+    @Published var loadingContext: Bool = true
+    @Published var loadingMoreHistory: Bool = false
+    @Published var contextError: String? = nil
+    @Published var contextForbidden: Bool = false
+
+    @Published var punching: Bool = false
+    @Published var punchStatusLabel: String = "Đang gửi chấm công…"
+    @Published var punchResult: WorkerAttendancePunchResult? = nil
+    @Published var punchError: String? = nil
+    @Published var pendingRetryPunch: WorkerAttendancePunchRequest? = nil
+    @Published var pendingCapturedPhotoBytes: Data? = nil
+    @Published var showOpenAppSettingsButton: Bool = false
+
+    @Published var prefetchedGps: CapturedGpsFix? = nil
+    @Published var prefetchedGpsFetchedAt: Date? = nil
+    @Published var prefetchedGpsLoading: Bool = false
+    @Published var prefetchedGpsError: String? = nil
+    @Published var prefetchedNeedsAppSettings: Bool = false
+
+    @Published var showCameraSheet: Bool = false
+    @Published var previewPhotoEventId: String? = nil
+    @Published var previewPhotoData: Data? = nil
+    @Published var previewPhotoLoading: Bool = false
+    @Published var previewPhotoError: String? = nil
+    @Published var previewPhotoExpired: Bool = false
+
+    private(set) var activePunchTask: Task<Void, Never>? = nil
+    private var pendingPunchTypeForCapture: String = "CHECK_IN"
+    private var pendingEntryIdForCapture: String? = nil
+    private var pendingPairedCheckinIdForCapture: String? = nil
+
+    private let workerService: WorkerPortalService
+    private let locationProvider: AttendanceLocationProvider
+    private let onSessionExpired: () -> Void
+    private let nowProvider: () -> Date
+    private let uuidProvider: () -> String
+
+    private static let gpsErrorCodesKeepingPhoto: Set<String> = [
+        "WORKER_ATTENDANCE_OUT_OF_RADIUS",
+        "WORKER_ATTENDANCE_GPS_STALE",
+        "WORKER_ATTENDANCE_GPS_ACCURACY_TOO_POOR",
+        "WORKER_ATTENDANCE_GPS_INVALID",
+        "WORKER_ATTENDANCE_GPS_FUTURE_TIMESTAMP"
+    ]
+
+    init(
+        workerService: WorkerPortalService,
+        locationProvider: AttendanceLocationProvider = CoreLocationAttendanceProvider(),
+        onSessionExpired: @escaping () -> Void = {},
+        nowProvider: @escaping () -> Date = { Date() },
+        uuidProvider: @escaping () -> String = { UUID().uuidString.lowercased() }
+    ) {
+        self.workerService = workerService
+        self.locationProvider = locationProvider
+        self.onSessionExpired = onSessionExpired
+        self.nowProvider = nowProvider
+        self.uuidProvider = uuidProvider
+    }
+
+    var canPunchOut: Bool {
+        attContext?.openShift?.checkoutAllowed == true
+    }
+
+    var canPunchIn: Bool {
+        guard let ctx = attContext, ctx.openShift == nil else { return false }
+        return selectedEntryId != nil && !ctx.eligibleEpisodes.isEmpty
+    }
+
+    var blockedReasonLabel: String? {
+        if canPunchOut || canPunchIn { return nil }
+        if let open = attContext?.openShift, !open.checkoutAllowed {
+            return "Không thể chấm công do đã đổi dự án"
+        }
+        return "Chưa có đợt làm việc hợp lệ"
+    }
+
+    var historyMarkedDates: Set<String> {
+        Set(historyItems.compactMap { AttendanceDateUtils.isoDateVietnam(fromTimestamp: $0.recordedAt) })
+    }
+
+    var displayedHistoryItems: [WorkerAttendanceHistoryItem] {
+        guard let sel = selectedHistoryDateIso?.nilIfEmpty else {
+            return historyItems
+        }
+        return historyItems.filter {
+            AttendanceDateUtils.isoDateVietnam(fromTimestamp: $0.recordedAt) == sel
+        }
+    }
+
+    func loadAll(prefetchGps: Bool = true) async {
+        loadingContext = true
+        contextError = nil
+        contextForbidden = false
+        do {
+            async let ctxReq = workerService.fetchAttendanceContext()
+            async let histReq = workerService.fetchAttendanceHistory(page: 1)
+            let (ctx, hist) = try await (ctxReq, histReq)
+            attContext = ctx
+            historyItems = hist.items
+            historyHasMore = hist.hasMore
+            historyPage = 1
+            if selectedEntryId == nil || !ctx.eligibleEpisodes.contains(where: { $0.entryId == selectedEntryId }) {
+                selectedEntryId = ctx.openShift?.entryId ?? ctx.eligibleEpisodes.first?.entryId
+            }
+            loadingContext = false
+            if prefetchGps {
+                await refreshPrefetchedGps()
+            }
+        } catch is CancellationError {
+            loadingContext = false
+        } catch let err as PortalApiError {
+            loadingContext = false
+            if err.isSessionExpired {
+                onSessionExpired()
+                return
+            }
+            contextForbidden = err.isForbidden
+            contextError = err.message
+        } catch {
+            loadingContext = false
+            contextError = "Không thể tải dữ liệu chấm công. Vui lòng thử lại."
+        }
+    }
+
+    func refreshPrefetchedGps() async {
+        guard let ctx = attContext else { return }
+        prefetchedNeedsAppSettings = false
+
+        guard locationProvider.isLocationEnabled() else {
+            prefetchedGps = nil
+            prefetchedGpsError = "Bật vị trí trên điện thoại rồi thử lại."
+            prefetchedNeedsAppSettings = true
+            return
+        }
+
+        let auth = locationProvider.authorizationStatus()
+        if auth == .notDetermined {
+            prefetchedGps = nil
+            prefetchedGpsError = "Cho phép dùng vị trí chính xác để chấm công."
+            return
+        }
+        if auth == .denied || auth == .restricted {
+            prefetchedGps = nil
+            prefetchedGpsError = "Cho phép dùng vị trí chính xác để chấm công."
+            prefetchedNeedsAppSettings = true
+            return
+        }
+        if !locationProvider.isFullAccuracyAuthorized() {
+            prefetchedGps = nil
+            prefetchedGpsError = "Cho phép dùng vị trí chính xác để chấm công."
+            prefetchedNeedsAppSettings = true
+            return
+        }
+
+        prefetchedGpsLoading = true
+        prefetchedGpsError = nil
+        let result = await locationProvider.captureFreshFix(
+            maxGpsAgeSeconds: ctx.gpsPolicy.maxGpsAgeSeconds,
+            maxAccuracyMeters: ctx.gpsPolicy.maxAccuracyMeters
+        )
+        prefetchedGpsLoading = false
+
+        switch result {
+        case .success(let fix):
+            if fix.accuracyMeters > Double(ctx.gpsPolicy.maxAccuracyMeters) {
+                prefetchedGps = nil
+                prefetchedGpsError = "Vị trí chưa đủ rõ. Ra chỗ thoáng rồi thử lại."
+            } else {
+                prefetchedGps = fix
+                prefetchedGpsFetchedAt = nowProvider()
+                prefetchedGpsError = nil
+            }
+        case .failure(let issue):
+            prefetchedGps = nil
+            switch issue {
+            case .servicesDisabled:
+                prefetchedGpsError = "Bật vị trí trên điện thoại rồi thử lại."
+                prefetchedNeedsAppSettings = true
+            case .permissionNotGranted, .fullAccuracyRequired:
+                prefetchedGpsError = "Cho phép dùng vị trí chính xác để chấm công."
+                prefetchedNeedsAppSettings = true
+            case .poorAccuracy, .unavailable:
+                prefetchedGpsError = "Chưa lấy được vị trí. Ra chỗ thoáng rồi thử lại."
+            }
+        }
+    }
+
+    func requestLocationPermission() {
+        locationProvider.requestWhenInUseAuthorization()
+    }
+
+    func beginPunchFlow(directPhotoForTest: Data? = nil) {
+        guard !punching else { return }
+        guard let ctx = attContext else { return }
+
+        let punchType: String
+        let entryId: String?
+        let pairedId: String?
+
+        if let openShift = ctx.openShift, openShift.checkoutAllowed {
+            punchType = "CHECK_OUT"
+            entryId = openShift.entryId
+            pairedId = openShift.eventId
+        } else if canPunchIn {
+            punchType = "CHECK_IN"
+            entryId = selectedEntryId
+            pairedId = nil
+        } else {
+            return
+        }
+
+        HapticsManager.lightImpact()
+        pendingPunchTypeForCapture = punchType
+        pendingEntryIdForCapture = entryId
+        pendingPairedCheckinIdForCapture = pairedId
+        pendingRetryPunch = nil
+        pendingCapturedPhotoBytes = nil
+        showOpenAppSettingsButton = false
+        punchError = nil
+        punchResult = nil
+
+        guard locationProvider.isLocationEnabled() else {
+            showOpenAppSettingsButton = true
+            punchError = "Bật vị trí trên điện thoại rồi thử lại."
+            HapticsManager.warning()
+            return
+        }
+
+        let auth = locationProvider.authorizationStatus()
+        if auth == .notDetermined {
+            locationProvider.requestWhenInUseAuthorization()
+            punchError = "Cho phép dùng vị trí chính xác để chấm công."
+            return
+        }
+        if auth == .denied || auth == .restricted || !locationProvider.isFullAccuracyAuthorized() {
+            showOpenAppSettingsButton = true
+            punchError = "Cho phép dùng vị trí chính xác trong Cài đặt ứng dụng rồi thử lại."
+            HapticsManager.warning()
+            return
+        }
+
+        if !ctx.photoRequired {
+            activePunchTask = Task {
+                await executePunch(
+                    punchType: punchType,
+                    entryId: entryId,
+                    pairedCheckinId: pairedId,
+                    photoBytes: nil,
+                    forceFreshGps: false
+                )
+            }
+        } else if let directPhotoForTest {
+            activePunchTask = Task {
+                await executePunch(
+                    punchType: punchType,
+                    entryId: entryId,
+                    pairedCheckinId: pairedId,
+                    photoBytes: directPhotoForTest,
+                    forceFreshGps: false
+                )
+            }
+        } else {
+            showCameraSheet = true
+        }
+    }
+
+    func handleCapturedImage(_ image: UIImage) {
+        showCameraSheet = false
+        punching = true
+        punchStatusLabel = "Đang chuẩn bị ảnh…"
+        punchError = nil
+        punchResult = nil
+
+        Task {
+            do {
+                let bytes = try AttendancePhotoPreparer.prepareJpegData(from: image)
+                await executePunch(
+                    punchType: pendingPunchTypeForCapture,
+                    entryId: pendingEntryIdForCapture,
+                    pairedCheckinId: pendingPairedCheckinIdForCapture,
+                    photoBytes: bytes,
+                    forceFreshGps: false
+                )
+            } catch {
+                punching = false
+                punchError = error.localizedDescription
+                HapticsManager.error()
+            }
+        }
+    }
+
+    func handleCameraCancelled() {
+        showCameraSheet = false
+        punchError = "Đã hủy chụp ảnh chấm công."
+        HapticsManager.warning()
+    }
+
+    func retrySameRequest() {
+        guard !punching, let pending = pendingRetryPunch else { return }
+        punching = true
+        punchStatusLabel = "Đang gửi chấm công…"
+        punchError = nil
+        showOpenAppSettingsButton = false
+        activePunchTask = Task {
+            defer { punching = false }
+            await submitPunchRequest(pending, preservedPhotoBytes: pending.photoJpegBytes)
+        }
+    }
+
+    func retryFreshGpsWithKeptPhoto() {
+        guard !punching, let keptPhoto = pendingCapturedPhotoBytes else { return }
+        activePunchTask = Task {
+            await executePunch(
+                punchType: pendingPunchTypeForCapture,
+                entryId: pendingEntryIdForCapture,
+                pairedCheckinId: pendingPairedCheckinIdForCapture,
+                photoBytes: keptPhoto,
+                forceFreshGps: true
+            )
+        }
+    }
+
+    func loadMoreHistory() async {
+        guard !loadingMoreHistory, historyHasMore else { return }
+        loadingMoreHistory = true
+        defer { loadingMoreHistory = false }
+        do {
+            let next = try await workerService.fetchAttendanceHistory(page: historyPage + 1)
+            var merged = historyItems
+            let existing = Set(merged.map(\.eventId))
+            for item in next.items where !existing.contains(item.eventId) {
+                merged.append(item)
+            }
+            historyItems = merged
+            historyHasMore = next.hasMore
+            historyPage += 1
+        } catch let err as PortalApiError {
+            if err.isSessionExpired { onSessionExpired() }
+        } catch {
+            // Keep existing items on transient failure
+        }
+    }
+
+    func openPhotoPreview(eventId: String) {
+        Task {
+            await loadPhotoPreview(eventId: eventId)
+        }
+    }
+
+    func loadPhotoPreview(eventId: String) async {
+        previewPhotoEventId = eventId
+        previewPhotoData = nil
+        previewPhotoError = nil
+        previewPhotoExpired = false
+        previewPhotoLoading = true
+        defer { previewPhotoLoading = false }
+        do {
+            previewPhotoData = try await workerService.fetchAttendancePhoto(eventId: eventId)
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                previewPhotoEventId = nil
+                onSessionExpired()
+                return
+            }
+            if err.isExpiredPhoto {
+                previewPhotoExpired = true
+                previewPhotoError = WorkerPortalService.expiredPhotoNotice
+            } else {
+                previewPhotoError = err.message
+            }
+        } catch {
+            previewPhotoError = "Không tải được ảnh chấm công."
+        }
+    }
+
+    func resolveReusablePrefetchedGps() -> CapturedGpsFix? {
+        guard let fix = prefetchedGps else { return nil }
+        let policy = attContext?.gpsPolicy
+        let maxAcc = Double(policy?.maxAccuracyMeters ?? 50)
+        guard fix.accuracyMeters <= maxAcc else { return nil }
+
+        let maxAgeSec = policy?.maxGpsAgeSeconds ?? 60
+        let maxReusableSec = TimeInterval(min(maxAgeSec, max(15, maxAgeSec - 15)))
+        let capturedDate = fix.capturedAtEpochMs > 0
+            ? Date(timeIntervalSince1970: Double(fix.capturedAtEpochMs) / 1000.0)
+            : (prefetchedGpsFetchedAt ?? Date.distantPast)
+        let age = nowProvider().timeIntervalSince(capturedDate)
+        return (age >= 0 && age <= maxReusableSec) ? fix : nil
+    }
+
+    private func executePunch(
+        punchType: String,
+        entryId: String?,
+        pairedCheckinId: String?,
+        photoBytes: Data?,
+        forceFreshGps: Bool
+    ) async {
+        punching = true
+        defer { punching = false }
+        punchError = nil
+        punchResult = nil
+        pendingRetryPunch = nil
+        showOpenAppSettingsButton = false
+
+        let maxGpsAge = attContext?.gpsPolicy.maxGpsAgeSeconds ?? 60
+        let maxAcc = attContext?.gpsPolicy.maxAccuracyMeters ?? 50
+
+        let gps: CapturedGpsFix
+        if !forceFreshGps, let reusable = resolveReusablePrefetchedGps() {
+            gps = reusable
+        } else {
+            punchStatusLabel = "Đang lấy vị trí…"
+            let res = await locationProvider.captureFreshFix(maxGpsAgeSeconds: maxGpsAge, maxAccuracyMeters: maxAcc)
+            switch res {
+            case .success(let fix):
+                if fix.accuracyMeters > Double(maxAcc) {
+                    prefetchedGps = nil
+                    pendingCapturedPhotoBytes = photoBytes
+                    let rounded = Int(ceil(fix.accuracyMeters))
+                    punchError = "Vị trí chưa đủ rõ (\(rounded) m). Ra chỗ thoáng rồi thử lại."
+                    HapticsManager.warning()
+                    return
+                }
+                prefetchedGps = fix
+                prefetchedGpsFetchedAt = nowProvider()
+                prefetchedGpsError = nil
+                gps = fix
+            case .failure(let issue):
+                prefetchedGps = nil
+                pendingCapturedPhotoBytes = photoBytes
+                switch issue {
+                case .servicesDisabled:
+                    showOpenAppSettingsButton = true
+                    punchError = "Bật vị trí trên điện thoại rồi thử lại."
+                case .permissionNotGranted, .fullAccuracyRequired:
+                    showOpenAppSettingsButton = true
+                    punchError = "Cho phép dùng vị trí chính xác trong Cài đặt ứng dụng rồi thử lại."
+                case .poorAccuracy(let m):
+                    punchError = "Vị trí chưa đủ rõ (\(m) m). Ra chỗ thoáng rồi thử lại."
+                case .unavailable:
+                    punchError = "Chưa lấy được vị trí. Ra chỗ thoáng rồi thử lại."
+                }
+                HapticsManager.warning()
+                return
+            }
+        }
+
+        punchStatusLabel = "Đang gửi chấm công…"
+        let req = WorkerAttendancePunchRequest(
+            clientRequestId: uuidProvider(),
+            punchType: punchType,
+            latitude: gps.latitude,
+            longitude: gps.longitude,
+            accuracyMeters: gps.accuracyMeters,
+            gpsCapturedAtUtc: gps.capturedAtIsoUtc,
+            entryId: entryId,
+            pairedCheckinId: pairedCheckinId,
+            photoJpegBytes: photoBytes
+        )
+        await submitPunchRequest(req, preservedPhotoBytes: photoBytes)
+    }
+
+    private func submitPunchRequest(_ req: WorkerAttendancePunchRequest, preservedPhotoBytes: Data?) async {
+        do {
+            let res = try await workerService.recordAttendancePunch(req)
+            punchResult = res
+            pendingRetryPunch = nil
+            pendingCapturedPhotoBytes = nil
+            showOpenAppSettingsButton = false
+            HapticsManager.success()
+            await loadAll(prefetchGps: false)
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                pendingRetryPunch = nil
+                pendingCapturedPhotoBytes = nil
+                onSessionExpired()
+                return
+            }
+            punchError = err.message
+            HapticsManager.error()
+            if err.isRetryableSamePunch {
+                pendingRetryPunch = req
+                pendingCapturedPhotoBytes = nil
+            } else {
+                pendingRetryPunch = nil
+                if err.isConflictReloadNeeded {
+                    pendingCapturedPhotoBytes = nil
+                    await loadAll(prefetchGps: false)
+                } else if Self.gpsErrorCodesKeepingPhoto.contains(err.backendCode), let preservedPhotoBytes {
+                    prefetchedGps = nil
+                    pendingCapturedPhotoBytes = preservedPhotoBytes
+                } else {
+                    pendingCapturedPhotoBytes = nil
+                }
+            }
+        } catch {
+            pendingRetryPunch = req
+            pendingCapturedPhotoBytes = nil
+            punchError = "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm Gửi lại."
+            HapticsManager.error()
+        }
+    }
+}
