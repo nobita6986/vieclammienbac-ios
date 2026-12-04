@@ -1283,4 +1283,93 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertFalse(lastQuery.contains(where: { $0.name == "month" }))
         XCTAssertTrue(lastQuery.contains(where: { $0.name == "due_status" && $0.value == "OVERDUE" }))
     }
+
+    // 13. Network resilience: URLError.cancelled -> CancellationError, GET transient auto-retry (not POST), & history error isolation
+    @MainActor
+    func testHttpClientCancellationAndGetTransientRetryAndAttendanceHistoryIsolation() async throws {
+        let client = makeMockClient()
+
+        // 1. URLError(.cancelled) propagates as CancellationError (never surfaced as "Mất kết nối mạng")
+        MockURLProtocol.handler = { _ in
+            throw URLError(.cancelled)
+        }
+        do {
+            _ = try await client.getJson("/api/public/jobs")
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+
+        // 2. Idempotent GET retries transient URLError(.networkConnectionLost) twice and succeeds on attempt 3
+        MockURLProtocol.capturedRequests = []
+        var getAttempts = 0
+        MockURLProtocol.handler = { _ in
+            getAttempts += 1
+            if getAttempts < 3 {
+                throw URLError(.networkConnectionLost)
+            }
+            return (200, [:], Data(#"{"ok":true}"#.utf8))
+        }
+        let getRes = try await client.getJson("/api/public/jobs")
+        XCTAssertEqual(getRes["ok"] as? Bool, true)
+        XCTAssertEqual(getAttempts, 3)
+
+        // 3. Non-idempotent POST does NOT auto-retry transient URLError (single attempt)
+        var postAttempts = 0
+        MockURLProtocol.handler = { _ in
+            postAttempts += 1
+            throw URLError(.networkConnectionLost)
+        }
+        do {
+            _ = try await client.postJson("/api/worker/attendance/punch", bodyJson: ["x": 1])
+            XCTFail("Expected network error on POST")
+        } catch let err as PortalApiError {
+            XCTAssertEqual(err.backendCode, "NETWORK_ERROR")
+            XCTAssertEqual(postAttempts, 1)
+        }
+
+        // 4. WorkerAttendanceViewModel keeps punch card ready if /history fails transiently
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/attendance/context" {
+                let ctx: [String: Any] = [
+                    "worker_account_id": "w1",
+                    "server_now": "2026-12-04T03:00:00Z",
+                    "today_vn": "2026-12-04",
+                    "eligible_episodes": [[
+                        "entry_id": "e1",
+                        "employee_code": "NV01",
+                        "first_work_date": "2026-12-01",
+                        "project_id": "p1",
+                        "project_display_name": "Công ty A",
+                        "project_version": 1,
+                        "location": ["radius_meters": 200]
+                    ]],
+                    "selection_required": false,
+                    "ineligible_episodes": [],
+                    "h_max_hours": 16,
+                    "photo_required": true,
+                    "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: ctx))
+            }
+            if path == "/api/worker/attendance/history" {
+                throw URLError(.networkConnectionLost)
+            }
+            return (404, [:], Data())
+        }
+
+        let vm = WorkerAttendanceViewModel(
+            workerService: WorkerPortalService(httpClient: client),
+            locationProvider: MockLocationProvider()
+        )
+        await vm.loadAll(prefetchGps: false)
+        XCTAssertNil(vm.contextError)
+        XCTAssertNotNil(vm.historyError)
+        XCTAssertNotNil(vm.attContext)
+        XCTAssertTrue(vm.canPunchIn)
+        XCTAssertEqual(vm.selectedEntryId, "e1")
+    }
 }

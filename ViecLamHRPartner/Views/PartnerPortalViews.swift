@@ -200,6 +200,8 @@ struct PartnerProfileView: View {
             phoneInput = loaded.phone
             addressInput = loaded.address
             idempotencyKey = PublicJobsContract.newIdempotencyKey()
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()
@@ -406,6 +408,8 @@ struct PartnerRecruitmentView: View {
                 projectId: selectedProjectId,
                 groupBy: groupBy
             )
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()
@@ -521,6 +525,8 @@ struct PartnerWorkersView: View {
         defer { loading = false }
         do {
             workersPage = try await partnerService.fetchWorkers(page: page, search: searchQuery.nilIfEmpty)
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()

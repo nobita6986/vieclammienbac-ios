@@ -226,6 +226,8 @@ final class PortalHttpClient {
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
             config.timeoutIntervalForRequest = 30
             config.timeoutIntervalForResource = 90
+            config.waitsForConnectivity = true
+            config.httpMaximumConnectionsPerHost = 4
             self.session = URLSession(configuration: config)
         }
     }
@@ -260,7 +262,7 @@ final class PortalHttpClient {
         req.httpMethod = "GET"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
-        let (_, data) = try await executeData(request: req, step: step)
+        let (_, data) = try await executeData(request: req, step: step, allowIdempotentRetry: true)
         return try parseJsonObject(data: data, statusCode: 200)
     }
 
@@ -351,7 +353,7 @@ final class PortalHttpClient {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         req.httpMethod = "GET"
         req.setValue("image/jpeg,image/png,image/webp,*/*", forHTTPHeaderField: "Accept")
-        let (_, data) = try await executeData(request: req, step: step)
+        let (_, data) = try await executeData(request: req, step: step, allowIdempotentRetry: true)
         if data.isEmpty {
             throw PortalApiError(
                 statusCode: 200,
@@ -385,105 +387,157 @@ final class PortalHttpClient {
         return obj
     }
 
-    private func executeData(request: URLRequest, step: String) async throws -> (Int, Data) {
-        var req = request
-        if let url = req.url, let cookieHeader = cookieStore.cookieHeaderValue(for: url) {
-            req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        }
+    private static let transientTransportErrorCodes: Set<URLError.Code> = [
+        .networkConnectionLost,
+        .cannotConnectToHost,
+        .cannotFindHost,
+        .dnsLookupFailed,
+        .timedOut,
+        .secureConnectionFailed,
+        .notConnectedToInternet,
+        .dataNotAllowed,
+        .callIsActive
+    ]
 
+    private static let getRetryBackoffNanos: [UInt64] = [
+        200_000_000,
+        500_000_000
+    ]
+
+    private func executeData(
+        request: URLRequest,
+        step: String,
+        allowIdempotentRetry: Bool = false
+    ) async throws -> (Int, Data) {
+        let maxAttempts = allowIdempotentRetry ? 3 : 1
         let start = Date()
-        let endpoint = req.url?.path ?? "-"
-        let payloadBytes = req.httpBody?.count
+        let endpoint = request.url?.path ?? "-"
+        let payloadBytes = request.httpBody?.count
+        let retryButtonVerb = allowIdempotentRetry ? "Thử lại" : "Gửi lại"
 
-        do {
-            let (data, response) = try await session.data(for: req)
-            guard let httpResp = response as? HTTPURLResponse else {
+        for attempt in 1...maxAttempts {
+            try Task.checkCancellation()
+            var req = request
+            // Disable HTTP/3 (QUIC) to prevent Cloudflare alt-svc UDP/QUIC socket drops on mobile networks
+            req.assumesHTTP3Capable = false
+            if attempt > 1 {
+                req.setValue("close", forHTTPHeaderField: "Connection")
+            }
+            if let url = req.url, let cookieHeader = cookieStore.cookieHeaderValue(for: url) {
+                req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+            }
+
+            do {
+                let (data, response) = try await session.data(for: req)
+                guard let httpResp = response as? HTTPURLResponse else {
+                    throw PortalApiError(
+                        statusCode: 0,
+                        backendCode: "NETWORK_ERROR",
+                        message: "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm \(retryButtonVerb)."
+                    )
+                }
+                if let respUrl = httpResp.url ?? req.url {
+                    cookieStore.saveFromResponse(url: respUrl, allHeaderFields: httpResp.allHeaderFields)
+                }
+                if !(200...299).contains(httpResp.statusCode) {
+                    let retryAfter = httpResp.value(forHTTPHeaderField: "Retry-After")
+                    let mapped = PortalApiError.mapHttpError(
+                        statusCode: httpResp.statusCode,
+                        bodyData: data,
+                        retryAfterHeader: retryAfter
+                    )
+                    let diag = makeDiagnostic(
+                        step: step,
+                        endpoint: endpoint,
+                        start: start,
+                        status: mapped.statusCode,
+                        code: mapped.backendCode,
+                        errorClass: nil,
+                        payloadBytes: payloadBytes
+                    )
+                    emitDiagnostic(diag)
+                    throw mapped.withDiagnostic(diag)
+                }
+                return (httpResp.statusCode, data)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let apiErr as PortalApiError {
+                if apiErr.diagnostic == nil {
+                    let diag = makeDiagnostic(
+                        step: step,
+                        endpoint: endpoint,
+                        start: start,
+                        status: apiErr.statusCode,
+                        code: apiErr.backendCode,
+                        errorClass: nil,
+                        payloadBytes: payloadBytes
+                    )
+                    emitDiagnostic(diag)
+                    throw apiErr.withDiagnostic(diag)
+                }
+                throw apiErr
+            } catch let urlErr as URLError {
+                if urlErr.code == .cancelled || Task.isCancelled {
+                    throw CancellationError()
+                }
+                let canRetry = allowIdempotentRetry
+                    && attempt < maxAttempts
+                    && Self.transientTransportErrorCodes.contains(urlErr.code)
+                if canRetry {
+                    let delay = Self.getRetryBackoffNanos[min(attempt - 1, Self.getRetryBackoffNanos.count - 1)]
+                    try await Task.sleep(nanoseconds: delay)
+                    continue
+                }
+                let isTimeout = urlErr.code == .timedOut
+                let code = isTimeout ? "NETWORK_TIMEOUT" : "NETWORK_ERROR"
+                let msg = isTimeout
+                    ? "Kết nối tới máy chủ quá thời gian chờ. Vui lòng bấm \(retryButtonVerb)."
+                    : (allowIdempotentRetry
+                        ? "Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và bấm \(retryButtonVerb)."
+                        : "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm \(retryButtonVerb).")
+                let diag = makeDiagnostic(
+                    step: step,
+                    endpoint: endpoint,
+                    start: start,
+                    status: 0,
+                    code: code,
+                    errorClass: "URLError.\(urlErr.code.rawValue)",
+                    payloadBytes: payloadBytes
+                )
+                emitDiagnostic(diag)
+                throw PortalApiError(
+                    statusCode: 0,
+                    backendCode: code,
+                    message: msg,
+                    diagnostic: diag
+                )
+            } catch {
+                let diag = makeDiagnostic(
+                    step: step,
+                    endpoint: endpoint,
+                    start: start,
+                    status: 0,
+                    code: "NETWORK_ERROR",
+                    errorClass: String(describing: type(of: error)),
+                    payloadBytes: payloadBytes
+                )
+                emitDiagnostic(diag)
                 throw PortalApiError(
                     statusCode: 0,
                     backendCode: "NETWORK_ERROR",
-                    message: "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm Gửi lại."
+                    message: allowIdempotentRetry
+                        ? "Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và bấm \(retryButtonVerb)."
+                        : "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm \(retryButtonVerb).",
+                    diagnostic: diag
                 )
             }
-            if let respUrl = httpResp.url ?? req.url {
-                cookieStore.saveFromResponse(url: respUrl, allHeaderFields: httpResp.allHeaderFields)
-            }
-            if !(200...299).contains(httpResp.statusCode) {
-                let retryAfter = httpResp.value(forHTTPHeaderField: "Retry-After")
-                let mapped = PortalApiError.mapHttpError(
-                    statusCode: httpResp.statusCode,
-                    bodyData: data,
-                    retryAfterHeader: retryAfter
-                )
-                let diag = makeDiagnostic(
-                    step: step,
-                    endpoint: endpoint,
-                    start: start,
-                    status: mapped.statusCode,
-                    code: mapped.backendCode,
-                    errorClass: nil,
-                    payloadBytes: payloadBytes
-                )
-                emitDiagnostic(diag)
-                throw mapped.withDiagnostic(diag)
-            }
-            return (httpResp.statusCode, data)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let apiErr as PortalApiError {
-            if apiErr.diagnostic == nil {
-                let diag = makeDiagnostic(
-                    step: step,
-                    endpoint: endpoint,
-                    start: start,
-                    status: apiErr.statusCode,
-                    code: apiErr.backendCode,
-                    errorClass: nil,
-                    payloadBytes: payloadBytes
-                )
-                emitDiagnostic(diag)
-                throw apiErr.withDiagnostic(diag)
-            }
-            throw apiErr
-        } catch let urlErr as URLError {
-            let isTimeout = urlErr.code == .timedOut
-            let code = isTimeout ? "NETWORK_TIMEOUT" : "NETWORK_ERROR"
-            let msg = isTimeout
-                ? "Kết nối tới máy chủ quá thời gian chờ. Vui lòng bấm Gửi lại."
-                : "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm Gửi lại."
-            let diag = makeDiagnostic(
-                step: step,
-                endpoint: endpoint,
-                start: start,
-                status: 0,
-                code: code,
-                errorClass: "URLError.\(urlErr.code.rawValue)",
-                payloadBytes: payloadBytes
-            )
-            emitDiagnostic(diag)
-            throw PortalApiError(
-                statusCode: 0,
-                backendCode: code,
-                message: msg,
-                diagnostic: diag
-            )
-        } catch {
-            let diag = makeDiagnostic(
-                step: step,
-                endpoint: endpoint,
-                start: start,
-                status: 0,
-                code: "NETWORK_ERROR",
-                errorClass: String(describing: type(of: error)),
-                payloadBytes: payloadBytes
-            )
-            emitDiagnostic(diag)
-            throw PortalApiError(
-                statusCode: 0,
-                backendCode: "NETWORK_ERROR",
-                message: "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm Gửi lại.",
-                diagnostic: diag
-            )
         }
+
+        throw PortalApiError(
+            statusCode: 0,
+            backendCode: "NETWORK_ERROR",
+            message: "Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và bấm \(retryButtonVerb)."
+        )
     }
 
     private func makeDiagnostic(

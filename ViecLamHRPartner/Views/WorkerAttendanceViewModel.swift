@@ -14,6 +14,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
     @Published var loadingContext: Bool = true
     @Published var loadingMoreHistory: Bool = false
     @Published var contextError: String? = nil
+    @Published var historyError: String? = nil
     @Published var contextForbidden: Bool = false
 
     @Published var punching: Bool = false
@@ -103,18 +104,48 @@ final class WorkerAttendanceViewModel: ObservableObject {
     func loadAll(prefetchGps: Bool = true) async {
         loadingContext = true
         contextError = nil
+        historyError = nil
         contextForbidden = false
         do {
             async let ctxReq = workerService.fetchAttendanceContext()
-            async let histReq = workerService.fetchAttendanceHistory(page: 1)
-            let (ctx, hist) = try await (ctxReq, histReq)
+            async let histOutcome: Result<WorkerAttendanceHistoryPage, Error> = {
+                do {
+                    return .success(try await workerService.fetchAttendanceHistory(page: 1))
+                } catch {
+                    return .failure(error)
+                }
+            }()
+
+            let ctx = try await ctxReq
+            let histResult = await histOutcome
+
             attContext = ctx
-            historyItems = hist.items
-            historyHasMore = hist.hasMore
-            historyPage = 1
             if selectedEntryId == nil || !ctx.eligibleEpisodes.contains(where: { $0.entryId == selectedEntryId }) {
                 selectedEntryId = ctx.openShift?.entryId ?? ctx.eligibleEpisodes.first?.entryId
             }
+
+            switch histResult {
+            case .success(let hist):
+                historyItems = hist.items
+                historyHasMore = hist.hasMore
+                historyPage = 1
+                historyError = nil
+            case .failure(let err):
+                if err is CancellationError {
+                    break
+                }
+                if let apiErr = err as? PortalApiError {
+                    if apiErr.isSessionExpired {
+                        loadingContext = false
+                        onSessionExpired()
+                        return
+                    }
+                    historyError = apiErr.message
+                } else {
+                    historyError = "Không tải được lịch sử chấm công. Vui lòng thử lại."
+                }
+            }
+
             loadingContext = false
             if prefetchGps {
                 await refreshPrefetchedGps()
@@ -347,6 +378,8 @@ final class WorkerAttendanceViewModel: ObservableObject {
             historyItems = merged
             historyHasMore = next.hasMore
             historyPage += 1
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired { onSessionExpired() }
         } catch {
@@ -369,6 +402,8 @@ final class WorkerAttendanceViewModel: ObservableObject {
         defer { previewPhotoLoading = false }
         do {
             previewPhotoData = try await workerService.fetchAttendancePhoto(eventId: eventId)
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 previewPhotoEventId = nil

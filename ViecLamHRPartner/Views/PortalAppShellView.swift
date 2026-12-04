@@ -243,10 +243,8 @@ struct PortalAppShellView: View {
             )
         case .workerAttendance:
             WorkerAttendanceView(
-                viewModel: WorkerAttendanceViewModel(
-                    workerService: workerService,
-                    onSessionExpired: { handleSessionExpired() }
-                )
+                workerService: workerService,
+                onSessionExpired: { handleSessionExpired() }
             )
         case .workerEpisodes:
             WorkerEpisodesView(

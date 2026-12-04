@@ -179,6 +179,8 @@ struct WorkerProfileView: View {
         defer { loading = false }
         do {
             profile = try await workerService.fetchProfile()
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()
@@ -286,6 +288,8 @@ struct WorkerEpisodesView: View {
         do {
             let page = try await workerService.fetchEpisodes(page: 1)
             episodes = page.episodes
+        } catch is CancellationError {
+            return
         } catch let err as PortalApiError {
             if err.isSessionExpired {
                 onSessionExpired()
@@ -380,6 +384,8 @@ private struct WorkerEpisodeDetailSheet: View {
             defer { loading = false }
             do {
                 detail = try await workerService.fetchEpisodeDetail(entryId: entryId)
+            } catch is CancellationError {
+                return
             } catch let err as PortalApiError {
                 if err.isSessionExpired {
                     dismiss()
