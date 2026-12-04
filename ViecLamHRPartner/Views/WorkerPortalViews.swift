@@ -114,6 +114,11 @@ struct WorkerProfileView: View {
                 .buttonStyle(HrpPressableButtonStyle())
                 .accessibilityIdentifier("worker_change_password_button")
 
+                HrpContactChannelsCard(
+                    title: "Liên hệ hỗ trợ HRPartner",
+                    idPrefix: "worker_profile_contact"
+                )
+
                 VStack(alignment: .leading, spacing: 10) {
                     HrpSectionHeading(title: "Chủ đề màu sắc")
                     HrpThemeDotsRow(

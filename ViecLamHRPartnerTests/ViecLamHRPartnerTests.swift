@@ -908,6 +908,10 @@ final class ViecLamHRPartnerTests: XCTestCase {
         for name in extraSymbols {
             XCTAssertNotNil(UIImage(systemName: name), "Missing SF Symbol \(name)")
         }
+
+        let hotlines = HrpCompanyProfileData.profile.hotlines
+        XCTAssertTrue(hotlines.contains(where: { $0.display == "0366 060 116" && $0.telUri == "tel:0366060116" }))
+        XCTAssertFalse(hotlines.contains(where: { $0.digits.contains("0964984866") }))
     }
 
     // 11. Finance v2 (#74) decode, filters.month == null handling, period_id vs month mutual exclusion & legacy fallback

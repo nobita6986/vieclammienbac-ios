@@ -292,7 +292,7 @@ enum HrpCompanyProfileData {
         address: "Khu đất DV Tân Ngọc, Thống Nhất, Bắc Kế, Xã Bình Tuyền, Tỉnh Phú Thọ, Việt Nam",
         hotlines: [
             HrpCompanyHotline(display: "0211 2216999", digits: "02112216999", telUri: "tel:02112216999"),
-            HrpCompanyHotline(display: "0964 984 866", digits: "0964984866", telUri: "tel:0964984866")
+            HrpCompanyHotline(display: "0366 060 116", digits: "0366060116", telUri: "tel:0366060116")
         ],
         email: "nhanluchrp@gmail.com",
         emailMailtoUri: "mailto:nhanluchrp@gmail.com",

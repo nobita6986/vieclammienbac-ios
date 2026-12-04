@@ -56,93 +56,103 @@ struct PublicIntroView: View {
 
 struct PublicContactView: View {
     @EnvironmentObject private var themeStore: ThemeStore
-    @Environment(\.openURL) private var openURL
-    private let profile = HrpCompanyProfileData.profile
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
                 CompanyBrandHeaderCard()
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HrpSectionHeading(title: "Kênh liên hệ trực tiếp")
-
-                    ForEach(profile.hotlines) { hotline in
-                        contactRow(
-                            icon: "phone.fill",
-                            label: "Hotline",
-                            value: hotline.display,
-                            badgeBg: themeStore.palette.primaryLight,
-                            badgeFg: themeStore.palette.primary,
-                            id: "public_contact_hotline_\(hotline.digits)"
-                        ) {
-                            if let url = URL(string: hotline.telUri) { openURL(url) }
-                        }
-                    }
-
-                    contactRow(
-                        icon: "envelope.fill",
-                        label: "Email",
-                        value: profile.email,
-                        badgeBg: themeStore.palette.primaryLight,
-                        badgeFg: themeStore.palette.primary,
-                        id: "public_contact_email"
-                    ) {
-                        if let url = URL(string: profile.emailMailtoUri) { openURL(url) }
-                    }
-
-                    contactRow(
-                        icon: "globe",
-                        label: "Website",
-                        value: profile.website,
-                        badgeBg: themeStore.palette.primaryLight,
-                        badgeFg: themeStore.palette.primary,
-                        id: "public_contact_website"
-                    ) {
-                        if let url = URL(string: profile.website) { openURL(url) }
-                    }
-
-                    contactRow(
-                        icon: "message.fill",
-                        label: "Zalo OA",
-                        value: profile.zaloOaLabel,
-                        badgeBg: SemanticColors.zaloBg,
-                        badgeFg: SemanticColors.zaloBlue,
-                        id: "public_contact_zalo_oa"
-                    ) {
-                        if let url = URL(string: profile.zaloOaUrl) { openURL(url) }
-                    }
-
-                    contactRow(
-                        icon: "person.2.fill",
-                        label: "Facebook",
-                        value: profile.facebookFanpageLabel,
-                        badgeBg: SemanticColors.facebookBg,
-                        badgeFg: SemanticColors.facebookBlue,
-                        id: "public_contact_facebook"
-                    ) {
-                        if let url = URL(string: profile.facebookFanpageUrl) { openURL(url) }
-                    }
-
-                    contactRow(
-                        icon: "map.fill",
-                        label: "Bản đồ Google Maps",
-                        value: "Mở chỉ đường tới văn phòng HRP Việt Nam",
-                        badgeBg: themeStore.palette.primaryLight,
-                        badgeFg: themeStore.palette.primary,
-                        id: "public_contact_map"
-                    ) {
-                        if let url = URL(string: profile.mapExternalUrl) { openURL(url) }
-                    }
-                }
-                .padding(16)
-                .hrpCardSurface()
-                .accessibilityIdentifier("public_contact_section")
+                HrpContactChannelsCard()
             }
             .padding(16)
         }
         .background(themeStore.palette.background)
         .accessibilityIdentifier("public_contact_screen")
+    }
+}
+
+struct HrpContactChannelsCard: View {
+    var title: String = "Kênh liên hệ trực tiếp"
+    var idPrefix: String = "public_contact"
+
+    @EnvironmentObject private var themeStore: ThemeStore
+    @Environment(\.openURL) private var openURL
+    private let profile = HrpCompanyProfileData.profile
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HrpSectionHeading(title: title)
+
+            ForEach(profile.hotlines) { hotline in
+                contactRow(
+                    icon: "phone.fill",
+                    label: "Hotline",
+                    value: hotline.display,
+                    badgeBg: themeStore.palette.primaryLight,
+                    badgeFg: themeStore.palette.primary,
+                    id: "\(idPrefix)_hotline_\(hotline.digits)"
+                ) {
+                    if let url = URL(string: hotline.telUri) { openURL(url) }
+                }
+            }
+
+            contactRow(
+                icon: "envelope.fill",
+                label: "Email",
+                value: profile.email,
+                badgeBg: themeStore.palette.primaryLight,
+                badgeFg: themeStore.palette.primary,
+                id: "\(idPrefix)_email"
+            ) {
+                if let url = URL(string: profile.emailMailtoUri) { openURL(url) }
+            }
+
+            contactRow(
+                icon: "globe",
+                label: "Website",
+                value: profile.website,
+                badgeBg: themeStore.palette.primaryLight,
+                badgeFg: themeStore.palette.primary,
+                id: "\(idPrefix)_website"
+            ) {
+                if let url = URL(string: profile.website) { openURL(url) }
+            }
+
+            contactRow(
+                icon: "message.fill",
+                label: "Zalo OA",
+                value: profile.zaloOaLabel,
+                badgeBg: SemanticColors.zaloBg,
+                badgeFg: SemanticColors.zaloBlue,
+                id: "\(idPrefix)_zalo_oa"
+            ) {
+                if let url = URL(string: profile.zaloOaUrl) { openURL(url) }
+            }
+
+            contactRow(
+                icon: "person.2.fill",
+                label: "Facebook",
+                value: profile.facebookFanpageLabel,
+                badgeBg: SemanticColors.facebookBg,
+                badgeFg: SemanticColors.facebookBlue,
+                id: "\(idPrefix)_facebook"
+            ) {
+                if let url = URL(string: profile.facebookFanpageUrl) { openURL(url) }
+            }
+
+            contactRow(
+                icon: "map.fill",
+                label: "Bản đồ Google Maps",
+                value: "Mở chỉ đường tới văn phòng HRP Việt Nam",
+                badgeBg: themeStore.palette.primaryLight,
+                badgeFg: themeStore.palette.primary,
+                id: "\(idPrefix)_map"
+            ) {
+                if let url = URL(string: profile.mapExternalUrl) { openURL(url) }
+            }
+        }
+        .padding(16)
+        .hrpCardSurface()
+        .accessibilityIdentifier("\(idPrefix)_section")
     }
 
     private func contactRow(
