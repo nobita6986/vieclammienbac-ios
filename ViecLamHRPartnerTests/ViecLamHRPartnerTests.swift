@@ -912,6 +912,10 @@ final class ViecLamHRPartnerTests: XCTestCase {
         let hotlines = HrpCompanyProfileData.profile.hotlines
         XCTAssertTrue(hotlines.contains(where: { $0.display == "0366 060 116" && $0.telUri == "tel:0366060116" }))
         XCTAssertFalse(hotlines.contains(where: { $0.digits.contains("0964984866") }))
+
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleDevelopmentRegion") as? String, "vi")
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "CFBundleLocalizations") as? [String], ["vi"])
+        XCTAssertEqual(Bundle.main.preferredLocalizations.first, "vi")
     }
 
     // 11. Finance v2 (#74) decode, filters.month == null handling, period_id vs month mutual exclusion & legacy fallback

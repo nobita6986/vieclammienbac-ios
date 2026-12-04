@@ -1,6 +1,7 @@
 name: ViecLamHRPartner
 options:
   bundleIdPrefix: vn.hrp
+  developmentLanguage: vi
   deploymentTarget:
     iOS: "16.0"
   xcodeVersion: "15.0"
@@ -17,7 +18,7 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     MARKETING_VERSION: "1.0.12"
     APP_DISPLAY_VERSION: "1.0.12.03122026"
-    CURRENT_PROJECT_VERSION: "16"
+    CURRENT_PROJECT_VERSION: "17"
     TARGETED_DEVICE_FAMILY: "1,2"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     CODE_SIGN_STYLE: Automatic
@@ -42,7 +43,7 @@ targets:
         DEFAULT_SERVER_HOST: "hrpartner.vn"
         MARKETING_VERSION: "1.0.12"
         APP_DISPLAY_VERSION: "1.0.12.03122026"
-        CURRENT_PROJECT_VERSION: "16"
+        CURRENT_PROJECT_VERSION: "17"
       configs:
         Debug:
           DEFAULT_SERVER_HOST: "x-ai.click"
@@ -56,6 +57,9 @@ targets:
       properties:
         CFBundleName: $(PRODUCT_NAME)
         CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        CFBundleDevelopmentRegion: vi
+        CFBundleLocalizations:
+          - vi
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
