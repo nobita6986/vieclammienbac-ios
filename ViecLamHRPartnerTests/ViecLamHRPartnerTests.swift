@@ -640,7 +640,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         }
         let client = makeMockClient(diagnosticHandler: { capturedDiag = $0 })
         do {
-            _ = try await client.postJson("/api/worker/attendance/punch", bodyJson: ["cccd": "036198001234", "latitude": 21.314])
+            _ = try await client.postJson("/api/worker/attendance/punch", bodyJson: ["cccd": "036198001234", "latitude": 21.987654])
             XCTFail("Expected 400")
         } catch let err as PortalApiError {
             XCTAssertFalse(err.message.contains("CHECK_IN"))
@@ -654,7 +654,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let line = capturedDiag?.toNonPiiLine() ?? ""
         XCTAssertFalse(line.contains("036198001234"))
-        XCTAssertFalse(line.contains("21.314"))
+        XCTAssertFalse(line.contains("21.987654"))
         XCTAssertTrue(line.contains("endpoint=/api/worker/attendance/punch"))
         XCTAssertTrue(line.contains("status=400"))
     }
