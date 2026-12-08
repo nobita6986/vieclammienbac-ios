@@ -12,7 +12,7 @@ struct WorkerAccountInfo: Equatable {
     let cccdMasked: String
     let cccdLast4: String
     let accountState: String
-    let mustChangePassword: Bool
+    var mustChangePassword: Bool
     let verifiedEpisodeCount: Int
     var cccdPlain: String?
 
@@ -28,7 +28,7 @@ struct PartnerAccountInfo: Equatable {
     let partnerKind: String
     let partnerCode: String
     let accountState: String
-    let mustChangePassword: Bool
+    var mustChangePassword: Bool
 }
 
 struct PortalActor: Equatable {
@@ -263,6 +263,28 @@ enum PortalRouteGuard {
         case .denied(let fallback, let message):
             return (fallback, message)
         }
+    }
+
+    static func extractDeepLinkPath(from url: URL, allowedHost: String) -> String? {
+        let scheme = url.scheme?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if scheme == "http" || scheme == "https" {
+            let expectedHost = allowedHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let actualHost = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            guard !expectedHost.isEmpty, actualHost == expectedHost else { return nil }
+            return url.path.isEmpty ? "/" : url.path
+        }
+        if scheme == "vlmb" {
+            let hostPart = url.host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let pathPart = url.path
+            if !hostPart.isEmpty {
+                return "/\(hostPart)\(pathPart)"
+            }
+            return pathPart.isEmpty ? "/" : pathPart
+        }
+        if scheme == nil {
+            return url.path.isEmpty ? "/" : url.path
+        }
+        return nil
     }
 }
 

@@ -640,7 +640,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         }
         let client = makeMockClient(diagnosticHandler: { capturedDiag = $0 })
         do {
-            _ = try await client.postJson("/api/worker/attendance/punch", bodyJson: ["cccd": "036198001234", "latitude": 21.314])
+            _ = try await client.postJson("/api/worker/attendance/punch", bodyJson: ["cccd": "036198001234", "latitude": 21.987654])
             XCTFail("Expected 400")
         } catch let err as PortalApiError {
             XCTAssertFalse(err.message.contains("CHECK_IN"))
@@ -654,7 +654,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let line = capturedDiag?.toNonPiiLine() ?? ""
         XCTAssertFalse(line.contains("036198001234"))
-        XCTAssertFalse(line.contains("21.314"))
+        XCTAssertFalse(line.contains("21.987654"))
         XCTAssertTrue(line.contains("endpoint=/api/worker/attendance/punch"))
         XCTAssertTrue(line.contains("status=400"))
     }
@@ -1379,5 +1379,573 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertNotNil(vm.attContext)
         XCTAssertTrue(vm.canPunchIn)
         XCTAssertEqual(vm.selectedEntryId, "e1")
+    }
+
+    // 14. PR #87 Worker Identity: worker_id/worker_code, 0-episode & 404 fallback, multi-project ON+OFF pagination, null DOB, 401 & change-password
+    @MainActor
+    func testWorkerIdentityPr87ProfileZeroAndMultiProjectEpisodesPaginationAndNullDob() async throws {
+        var scenario = "pr87_multi"
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+            if path == "/api/worker/profile" {
+                if scenario == "legacy_zero" {
+                    let profile: [String: Any] = [
+                        "ok": true,
+                        "profile": [
+                            "worker_account_id": "20000000-0000-4000-8000-000000000201",
+                            "app_user_id": "30000000-0000-4000-8000-000000000301",
+                            "display_name": "Nguyễn Văn Mới",
+                            "cccd_masked": "********0101",
+                            "cccd_last4": "0101",
+                            "account_state": "ACTIVE",
+                            "activated_at": "2026-12-08T01:00:00Z",
+                            "must_change_password": true,
+                            "password_changed_at": NSNull(),
+                            "verified_episode_count": 0,
+                            "version": 1
+                        ]
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: profile))
+                }
+                let profile: [String: Any] = [
+                    "ok": true,
+                    "profile": [
+                        "worker_account_id": "20000000-0000-4000-8000-000000000202",
+                        "worker_id": "50000000-0000-4000-8000-000000000502",
+                        "worker_code": "NLD-000502",
+                        "app_user_id": "30000000-0000-4000-8000-000000000302",
+                        "display_name": "Trần Thị Nhiều Đợt",
+                        "cccd_masked": "********0456",
+                        "cccd_last4": "0456",
+                        "account_state": "ACTIVE",
+                        "activated_at": "2026-12-01T08:00:00Z",
+                        "must_change_password": false,
+                        "password_changed_at": "2026-12-02T09:00:00Z",
+                        "verified_episode_count": 28,
+                        "version": 3
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: profile))
+            }
+            if path == "/api/worker/episodes" {
+                if scenario == "empty_zero" {
+                    let emptyPage: [String: Any] = [
+                        "ok": true,
+                        "worker_account_id": "20000000-0000-4000-8000-000000000201",
+                        "page": 1,
+                        "page_size": 25,
+                        "total": 0,
+                        "episodes": []
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: emptyPage))
+                }
+                if scenario == "empty_404" {
+                    return (404, [:], Data(#"{"code":"WORKER_EPISODE_NOT_FOUND"}"#.utf8))
+                }
+                if scenario == "expired_401" {
+                    return (401, [:], Data(#"{"code":"UNAUTHENTICATED"}"#.utf8))
+                }
+                let page = Int(query.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+                let range = page == 1 ? (1...25) : (26...28)
+                let items: [[String: Any]] = range.map { idx in
+                    let isOff = idx % 2 == 0
+                    let projectName = idx == 26 ? "Dự Án Hợp Nhất Gamma" : (idx % 3 == 0 ? "Nhà máy Beta" : "Nhà máy Alpha")
+                    return [
+                        "entry_id": "10000000-0000-4000-8000-\(String(format: "%012d", idx))",
+                        "link_id": "40000000-0000-4000-8000-\(String(format: "%012d", idx))",
+                        "employee_code": String(format: "hrp-2026-%04d", idx),
+                        "project_id": idx % 3 == 0 ? "PRJ_BETA" : "PRJ_ALPHA",
+                        "project_name": projectName,
+                        "first_work_date": "2026-10-\(String(format: "%02d", min(idx, 28)))",
+                        "labor_type": "TEMPORARY",
+                        "labor_type_display": "Thời vụ",
+                        "provider_type": "DIRECT",
+                        "employment_status": isOff ? "OFF" : "ON",
+                        "employment_status_effective_date": "2026-11-01",
+                        "leave_date": isOff ? "2026-11-15" : NSNull(),
+                        "verified_at": "2026-12-01T08:00:00Z",
+                        "entry_version": 2
+                    ]
+                }
+                let paged: [String: Any] = [
+                    "ok": true,
+                    "worker_account_id": "20000000-0000-4000-8000-000000000202",
+                    "page": page,
+                    "page_size": 25,
+                    "total": 28,
+                    "episodes": items
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: paged))
+            }
+            if path.hasPrefix("/api/worker/episodes/") {
+                let detail: [String: Any] = [
+                    "ok": true,
+                    "episode": [
+                        "worker_account_id": "20000000-0000-4000-8000-000000000202",
+                        "entry_id": "10000000-0000-4000-8000-000000000026",
+                        "link_id": "40000000-0000-4000-8000-000000000026",
+                        "verified_at": "2026-12-01T08:00:00Z",
+                        "employee_code": "hrp-2026-0026",
+                        "project_id": "PRJ_GAMMA",
+                        "project_name": "Dự Án Hợp Nhất Gamma",
+                        "first_work_date": "2026-10-26",
+                        "labor_type": "OFFICIAL",
+                        "labor_type_display": "Chính thức",
+                        "provider_type": "DIRECT",
+                        "team_name": NSNull(),
+                        "recruiter_name": "Nguyễn Tuyển Dụng",
+                        "employment_status": "OFF",
+                        "employment_status_effective_date": "2026-11-15",
+                        "leave_date": "2026-11-15",
+                        "display_name": "Trần Thị Nhiều Đợt",
+                        "gender": "FEMALE",
+                        "date_of_birth": NSNull(),
+                        "cccd_masked": "********0456",
+                        "cccd_last4": "0456",
+                        "address_masked": NSNull(),
+                        "phone_masked": "******6789",
+                        "entry_version": 2,
+                        "employment_status_history": [[
+                            "event_id": "60000000-0000-4000-8000-000000000001",
+                            "status": "OFF",
+                            "effective_date": "2026-11-15",
+                            "leave_date": "2026-11-15",
+                            "version": 2,
+                            "applied_at": "2026-11-15T10:00:00Z"
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: detail))
+            }
+            if path == "/api/auth/change-password" && req.httpMethod == "POST" {
+                return (200, [:], Data(#"{"ok":true}"#.utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        let client = makeMockClient()
+        let workerService = WorkerPortalService(httpClient: client)
+        let authService = PortalAuthService(httpClient: client)
+
+        // 1. Profile with PR #87 worker_id & worker_code
+        let pr87Profile = try await workerService.fetchProfile()
+        XCTAssertEqual(pr87Profile.workerId, "50000000-0000-4000-8000-000000000502")
+        XCTAssertEqual(pr87Profile.workerCode, "NLD-000502")
+        XCTAssertEqual(pr87Profile.verifiedEpisodeCount, 28)
+
+        // 2. Multi-project ON + OFF + merged history with pagination (25 -> 28) & session-scoped URL
+        let episodesVm = WorkerEpisodesViewModel(workerService: workerService)
+        await episodesVm.loadInitial()
+        XCTAssertEqual(episodesVm.episodes.count, 25)
+        XCTAssertEqual(episodesVm.total, 28)
+        XCTAssertTrue(episodesVm.canLoadMore)
+        XCTAssertTrue(episodesVm.episodes.contains(where: { $0.employmentStatus == "ON" }))
+        XCTAssertTrue(episodesVm.episodes.contains(where: { $0.employmentStatus == "OFF" && $0.leaveDate == "2026-11-15" }))
+
+        let epQuery = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        for forbidden in ["worker_account_id", "worker_id", "app_user_id"] {
+            XCTAssertFalse(epQuery.contains(where: { $0.name == forbidden }))
+        }
+
+        await episodesVm.loadMore()
+        XCTAssertEqual(episodesVm.episodes.count, 28)
+        XCTAssertFalse(episodesVm.canLoadMore)
+        XCTAssertTrue(episodesVm.episodes.contains(where: { $0.projectName == "Dự Án Hợp Nhất Gamma" }))
+
+        // 3. Episode detail with nullable date_of_birth decodes cleanly
+        let detail = try await workerService.fetchEpisodeDetail(entryId: "10000000-0000-4000-8000-000000000026")
+        XCTAssertNil(detail.dateOfBirth)
+        XCTAssertEqual(detail.leaveDate, "2026-11-15")
+        XCTAssertEqual(detail.employmentStatusHistory.count, 1)
+
+        // 4. Legacy 0-episode profile & 0-episode list & 404 WORKER_EPISODE_NOT_FOUND
+        scenario = "legacy_zero"
+        let zeroProfile = try await workerService.fetchProfile()
+        XCTAssertNil(zeroProfile.workerId)
+        XCTAssertNil(zeroProfile.workerCode)
+        XCTAssertTrue(zeroProfile.mustChangePassword)
+        XCTAssertEqual(zeroProfile.verifiedEpisodeCount, 0)
+
+        scenario = "empty_zero"
+        await episodesVm.loadInitial()
+        XCTAssertTrue(episodesVm.episodes.isEmpty)
+        XCTAssertNil(episodesVm.errorMessage)
+        XCTAssertFalse(episodesVm.canLoadMore)
+
+        scenario = "empty_404"
+        await episodesVm.loadInitial()
+        XCTAssertTrue(episodesVm.episodes.isEmpty)
+        XCTAssertNil(episodesVm.errorMessage)
+
+        // 5. 401 session expiry triggers sessionExpired flag
+        scenario = "expired_401"
+        await episodesVm.loadInitial()
+        XCTAssertTrue(episodesVm.sessionExpired)
+
+        // 6. Password change validation & success
+        try await authService.changePassword(
+            currentPassword: "OldPassword123",
+            newPassword: "NewPassword123",
+            confirmPassword: "NewPassword123"
+        )
+    }
+
+    // 15. Vendor empty ledger, large >2^53 *_minor precision, & nullable due_date / tax_type
+    @MainActor
+    func testVendorEmptyLedgerAndLargeMinorPrecisionAndOptionalDueFields() async throws {
+        var mode = "empty_vendor"
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/partner/finance" {
+                if mode == "empty_vendor" {
+                    let emptyOv: [String: Any] = [
+                        "ok": true,
+                        "overview": [
+                            "partner": [
+                                "partner_kind": "VENDOR",
+                                "partner_id": "v-empty-1",
+                                "display_name": "Vendor Sổ Rỗng",
+                                "tax_type": NSNull()
+                            ],
+                            "summary": [
+                                "payable_minor": "0",
+                                "sub_ledger_advance_minor": "0",
+                                "shared_advance_balance_minor": "0",
+                                "shared_advance_movement_count": 0,
+                                "overdue_payable_minor": "0",
+                                "overdue_entry_count": 0,
+                                "sub_ledger_count": 0,
+                                "has_any_ledger": false
+                            ],
+                            "sub_ledgers": [],
+                            "available_projects": [],
+                            "periods": []
+                        ]
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: emptyOv))
+                }
+                let bigOv: [String: Any] = [
+                    "ok": true,
+                    "overview": [
+                        "partner": [
+                            "partner_kind": "VENDOR",
+                            "partner_id": "v-big-1",
+                            "display_name": "Vendor Lớn",
+                            "tax_type": "VAT"
+                        ],
+                        "summary": [
+                            "payable_minor": "9007199254740993",
+                            "sub_ledger_advance_minor": "0",
+                            "shared_advance_balance_minor": "0",
+                            "shared_advance_movement_count": 0,
+                            "sub_ledger_count": 1,
+                            "has_any_ledger": true
+                        ],
+                        "sub_ledgers": [[
+                            "book_key": "bk-big",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
+                            "project_id": "prj_big",
+                            "project_display_name": "Dự Án Lớn",
+                            "contract_type": "OFFICIAL",
+                            "current_balance_minor": "9007199254740993",
+                            "balance_direction": "PAYABLE",
+                            "payable_minor": "9007199254740993",
+                            "advance_minor": "0",
+                            "entry_count": 1
+                        ]],
+                        "periods": []
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: bigOv))
+            }
+            if path == "/api/partner/finance/transactions" {
+                if mode == "empty_vendor" {
+                    let emptyTx: [String: Any] = [
+                        "ok": true,
+                        "transactions": [
+                            "filters": ["month": NSNull(), "due_status": "all"],
+                            "pagination": ["page": 1, "page_size": 25, "total_count": 0, "total_pages": 1],
+                            "items": []
+                        ]
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: emptyTx))
+                }
+                let bigTx: [String: Any] = [
+                    "ok": true,
+                    "transactions": [
+                        "filters": ["month": NSNull()],
+                        "pagination": ["page": 1, "page_size": 25, "total_count": 1, "total_pages": 1],
+                        "items": [[
+                            "transaction_id": "tx-big-1",
+                            "source_kind": "SUB_LEDGER",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
+                            "effective_date": "2026-12-05",
+                            "due_date": NSNull(),
+                            "tax_type": NSNull(),
+                            "due_status": "NO_DUE_DATE",
+                            "overdue_days": NSNull(),
+                            "document_no": "CN-9007",
+                            "project_display_name": "Dự Án Lớn",
+                            "contract_type": "OFFICIAL",
+                            "transaction_type": "DEBT_RECORDED",
+                            "transaction_category": "OBLIGATION",
+                            "amount_minor": "9007199254740993",
+                            "balance_delta_minor": "9007199254740993",
+                            "balance_after_minor": "9007199254740993",
+                            "is_reversed": false
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: bigTx))
+            }
+            if path == "/api/partner/finance/monthly" {
+                let emptyMonthly: [String: Any] = [
+                    "ok": true,
+                    "report": [
+                        "filters": ["month": NSNull(), "period_id": NSNull()],
+                        "totals": [
+                            "sub_ledger_count": 0,
+                            "obligations_in_month_minor": "0",
+                            "paid_in_month_minor": "0",
+                            "advanced_in_month_minor": "0",
+                            "closing_payable_minor": "0",
+                            "closing_advance_minor": "0"
+                        ],
+                        "rows": []
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: emptyMonthly))
+            }
+            return (404, [:], Data())
+        }
+
+        let service = PartnerPortalService(httpClient: makeMockClient())
+
+        // 1. Vendor empty ledger across overview, transactions, monthly
+        let emptyOv = try await service.fetchFinanceOverview()
+        XCTAssertEqual(emptyOv.partner?.partnerKind, "VENDOR")
+        XCTAssertNil(emptyOv.partner?.taxType)
+        XCTAssertFalse(emptyOv.summary.hasAnyLedger)
+        XCTAssertTrue(emptyOv.subLedgers.isEmpty)
+
+        let emptyTx = try await service.fetchFinanceTransactions()
+        XCTAssertTrue(emptyTx.items.isEmpty)
+        XCTAssertNil(emptyTx.filterMonth)
+
+        let emptyMonthly = try await service.fetchFinanceMonthlyReport(month: "2026-12")
+        XCTAssertNil(emptyMonthly.month)
+        XCTAssertTrue(emptyMonthly.rows.isEmpty)
+
+        // 2. Large >2^53 *_minor integer string precision + optional due fields
+        mode = "big_vendor"
+        let bigOv = try await service.fetchFinanceOverview()
+        XCTAssertEqual(bigOv.summary.payableMinor, "9007199254740993")
+        XCTAssertEqual(
+            PartnerFinanceFormatters.formatVndMinor(bigOv.summary.payableMinor),
+            "9.007.199.254.740.993 ₫"
+        )
+
+        let bigTx = try await service.fetchFinanceTransactions()
+        let firstTx = try XCTUnwrap(bigTx.items.first)
+        XCTAssertEqual(firstTx.amountMinor, "9007199254740993")
+        XCTAssertNil(firstTx.dueDate)
+        XCTAssertNil(firstTx.taxType)
+        XCTAssertEqual(firstTx.dueStatus, "NO_DUE_DATE")
+    }
+
+    // 16. Deep link host scoping per build host (x-ai.click vs hrpartner.vn) + vlmb:// custom scheme
+    func testDeepLinkHostScopingPerBuildEnvironmentAndCustomScheme() {
+        XCTAssertEqual(
+            PortalRouteGuard.extractDeepLinkPath(
+                from: URL(string: "https://x-ai.click/partner/finance")!,
+                allowedHost: "x-ai.click"
+            ),
+            "/partner/finance"
+        )
+        XCTAssertNil(
+            PortalRouteGuard.extractDeepLinkPath(
+                from: URL(string: "https://x-ai.click/partner/finance")!,
+                allowedHost: "hrpartner.vn"
+            )
+        )
+        XCTAssertEqual(
+            PortalRouteGuard.extractDeepLinkPath(
+                from: URL(string: "https://hrpartner.vn/viec-lam/cong-ty-a")!,
+                allowedHost: "hrpartner.vn"
+            ),
+            "/viec-lam/cong-ty-a"
+        )
+        XCTAssertNil(
+            PortalRouteGuard.extractDeepLinkPath(
+                from: URL(string: "https://hrpartner.vn/viec-lam/cong-ty-a")!,
+                allowedHost: "x-ai.click"
+            )
+        )
+        XCTAssertEqual(
+            PortalRouteGuard.extractDeepLinkPath(
+                from: URL(string: "vlmb://partner/finance")!,
+                allowedHost: "hrpartner.vn"
+            ),
+            "/partner/finance"
+        )
+        XCTAssertEqual(
+            PortalRouteGuard.extractDeepLinkPath(
+                from: URL(string: "vlmb://worker/history")!,
+                allowedHost: "x-ai.click"
+            ),
+            "/worker/history"
+        )
+        XCTAssertEqual(
+            PortalRouteGuard.extractDeepLinkPath(
+                from: URL(string: "vlmb:///viec-lam")!,
+                allowedHost: "hrpartner.vn"
+            ),
+            "/viec-lam"
+        )
+    }
+
+    // 17. Monthly attendance calendar cells, auto-pagination across month boundaries, markers & summary counts
+    @MainActor
+    func testAttendanceMonthlyHistoryCalendarAndAutoPagination() async throws {
+        // 2026-12-01 is Tuesday -> 1 leading nil (Mon), 31 dates, padded to multiple of 7 (35 cells)
+        let decCells = AttendanceDateUtils.monthCalendarCells(for: "2026-12")
+        XCTAssertEqual(decCells.count, 35)
+        XCTAssertNil(decCells[0])
+        XCTAssertEqual(decCells[1], "2026-12-01")
+        XCTAssertEqual(decCells.compactMap { $0 }.count, 31)
+        XCTAssertEqual(AttendanceDateUtils.formatYearMonthHeadingVi("2026-12"), "Tháng 12, 2026")
+
+        var fetchedHistoryPages: [Int] = []
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/attendance/context" {
+                let ctx: [String: Any] = [
+                    "worker_account_id": "w1",
+                    "server_now": "2026-12-08T04:00:00Z",
+                    "today_vn": "2026-12-08",
+                    "eligible_episodes": [],
+                    "selection_required": false,
+                    "ineligible_episodes": [],
+                    "h_max_hours": 16,
+                    "photo_required": true,
+                    "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: ctx))
+            }
+            if path == "/api/worker/attendance/history" {
+                let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+                let page = Int(query.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+                fetchedHistoryPages.append(page)
+                if page == 1 {
+                    let p1: [String: Any] = [
+                        "items": [
+                            [
+                                "event_id": "ev-dec-8",
+                                "checkout_event_id": "ev-dec-8-out",
+                                "project": "Compal",
+                                "recorded_at": "2026-12-08T01:00:00Z",
+                                "checkout_at": "2026-12-08T10:00:00Z",
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "AVAILABLE",
+                                "status": "COMPLETED"
+                            ],
+                            [
+                                "event_id": "ev-dec-7",
+                                "checkout_event_id": NSNull(),
+                                "project": "Compal",
+                                "recorded_at": "2026-12-07T01:00:00Z",
+                                "checkout_at": NSNull(),
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "NONE",
+                                "status": "OPEN"
+                            ]
+                        ],
+                        "has_more": true
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: p1))
+                }
+                if page == 2 {
+                    let p2: [String: Any] = [
+                        "items": [
+                            [
+                                "event_id": "ev-dec-2",
+                                "checkout_event_id": NSNull(),
+                                "project": "Compal",
+                                "recorded_at": "2026-12-02T01:00:00Z",
+                                "checkout_at": NSNull(),
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "NONE",
+                                "status": "MISSING_CHECKOUT"
+                            ],
+                            [
+                                "event_id": "ev-nov-29",
+                                "checkout_event_id": "ev-nov-29-out",
+                                "project": "Alpha",
+                                "recorded_at": "2026-11-29T01:00:00Z",
+                                "checkout_at": "2026-11-29T10:00:00Z",
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "AVAILABLE",
+                                "status": "COMPLETED"
+                            ]
+                        ],
+                        "has_more": true
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: p2))
+                }
+                let p3: [String: Any] = [
+                    "items": [[
+                        "event_id": "ev-nov-15",
+                        "checkout_event_id": "ev-nov-15-out",
+                        "project": "Alpha",
+                        "recorded_at": "2026-11-15T01:00:00Z",
+                        "checkout_at": "2026-11-15T10:00:00Z",
+                        "checkin_photo_state": "AVAILABLE",
+                        "checkout_photo_state": "AVAILABLE",
+                        "status": "COMPLETED"
+                    ]],
+                    "has_more": false
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: p3))
+            }
+            return (404, [:], Data())
+        }
+
+        let fixedNow = AttendanceDateUtils.parseUtcNoonDate("2026-12-08")!
+        let vm = WorkerAttendanceViewModel(
+            workerService: WorkerPortalService(httpClient: makeMockClient()),
+            locationProvider: MockLocationProvider(),
+            nowProvider: { fixedNow }
+        )
+
+        await vm.loadAll(prefetchGps: false)
+        XCTAssertEqual(fetchedHistoryPages, [1])
+        XCTAssertEqual(vm.selectedHistoryMonth, "2026-12")
+        XCTAssertEqual(vm.displayedHistoryItems.count, 2)
+
+        // Switching to month mode auto-fetches page 2 (Dec 2 & Nov 29) and STOPS before page 3
+        await vm.switchHistoryViewMode(.month)
+        XCTAssertEqual(fetchedHistoryPages, [1, 2])
+        XCTAssertEqual(vm.displayedHistoryItems.map(\.eventId), ["ev-dec-8", "ev-dec-7", "ev-dec-2"])
+        XCTAssertEqual(vm.selectedMonthDistinctDaysCount, 3)
+        XCTAssertEqual(vm.selectedMonthCompletedCount, 1)
+        XCTAssertEqual(vm.selectedMonthIncompleteCount, 1)
+        XCTAssertEqual(vm.historyDayMarkers["2026-12-08"], .completed)
+        XCTAssertEqual(vm.historyDayMarkers["2026-12-07"], .open)
+        XCTAssertEqual(vm.historyDayMarkers["2026-12-02"], .attention)
+
+        // Filtering single day inside month mode & clearing back to whole month
+        vm.selectedHistoryDateIso = "2026-12-07"
+        XCTAssertEqual(vm.displayedHistoryItems.map(\.eventId), ["ev-dec-7"])
+        vm.selectedHistoryDateIso = nil
+        XCTAssertEqual(vm.displayedHistoryItems.count, 3)
+
+        // Shifting to previous month ("2026-11") fetches page 3 and displays both Nov items
+        await vm.shiftHistoryMonth(delta: -1, todayIso: "2026-12-08")
+        XCTAssertEqual(vm.selectedHistoryMonth, "2026-11")
+        XCTAssertEqual(fetchedHistoryPages, [1, 2, 3])
+        XCTAssertEqual(vm.displayedHistoryItems.map(\.eventId), ["ev-nov-29", "ev-nov-15"])
+        XCTAssertEqual(vm.selectedMonthDistinctDaysCount, 2)
+        XCTAssertEqual(vm.selectedMonthCompletedCount, 2)
     }
 }

@@ -4,12 +4,26 @@ import UIKit
 
 @MainActor
 final class WorkerAttendanceViewModel: ObservableObject {
+    enum HistoryViewMode: String, Equatable {
+        case week
+        case month
+    }
+
+    enum DayAttendanceMarker: Equatable {
+        case completed
+        case open
+        case attention
+    }
+
     @Published var attContext: WorkerAttendanceContext? = nil
     @Published var selectedEntryId: String? = nil
     @Published var historyItems: [WorkerAttendanceHistoryItem] = []
     @Published var historyPage: Int = 1
     @Published var historyHasMore: Bool = false
     @Published var selectedHistoryDateIso: String? = nil
+    @Published var historyViewMode: HistoryViewMode = .week
+    @Published var selectedHistoryMonth: String
+    @Published var loadingMonthHistory: Bool = false
 
     @Published var loadingContext: Bool = true
     @Published var loadingMoreHistory: Bool = false
@@ -69,6 +83,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
         self.onSessionExpired = onSessionExpired
         self.nowProvider = nowProvider
         self.uuidProvider = uuidProvider
+        self.selectedHistoryMonth = String(AttendanceDateUtils.todayIsoVietnam(now: nowProvider()).prefix(7))
     }
 
     var canPunchOut: Bool {
@@ -92,13 +107,66 @@ final class WorkerAttendanceViewModel: ObservableObject {
         Set(historyItems.compactMap { AttendanceDateUtils.isoDateVietnam(fromTimestamp: $0.recordedAt) })
     }
 
+    var historyDayMarkers: [String: DayAttendanceMarker] {
+        var result: [String: DayAttendanceMarker] = [:]
+        for item in historyItems {
+            guard let iso = AttendanceDateUtils.isoDateVietnam(fromTimestamp: item.recordedAt) else { continue }
+            let status = item.status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let nextMarker: DayAttendanceMarker
+            if status == "COMPLETED" {
+                nextMarker = .completed
+            } else if status == "OPEN" {
+                nextMarker = .open
+            } else {
+                nextMarker = .attention
+            }
+
+            switch (result[iso], nextMarker) {
+            case (_, .attention), (.attention, _):
+                result[iso] = .attention
+            case (_, .open), (.open, _):
+                result[iso] = .open
+            default:
+                result[iso] = .completed
+            }
+        }
+        return result
+    }
+
+    var selectedMonthItems: [WorkerAttendanceHistoryItem] {
+        historyItems.filter {
+            guard let iso = AttendanceDateUtils.isoDateVietnam(fromTimestamp: $0.recordedAt) else { return false }
+            return iso.hasPrefix(selectedHistoryMonth)
+        }
+    }
+
+    var selectedMonthDistinctDaysCount: Int {
+        Set(selectedMonthItems.compactMap { AttendanceDateUtils.isoDateVietnam(fromTimestamp: $0.recordedAt) }).count
+    }
+
+    var selectedMonthCompletedCount: Int {
+        selectedMonthItems.filter {
+            $0.status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "COMPLETED"
+        }.count
+    }
+
+    var selectedMonthIncompleteCount: Int {
+        selectedMonthItems.filter {
+            let status = $0.status.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            return status != "COMPLETED" && status != "OPEN"
+        }.count
+    }
+
     var displayedHistoryItems: [WorkerAttendanceHistoryItem] {
-        guard let sel = selectedHistoryDateIso?.nilIfEmpty else {
-            return historyItems
+        if let sel = selectedHistoryDateIso?.nilIfEmpty {
+            return historyItems.filter {
+                AttendanceDateUtils.isoDateVietnam(fromTimestamp: $0.recordedAt) == sel
+            }
         }
-        return historyItems.filter {
-            AttendanceDateUtils.isoDateVietnam(fromTimestamp: $0.recordedAt) == sel
+        if historyViewMode == .month {
+            return selectedMonthItems
         }
+        return historyItems
     }
 
     func loadAll(prefetchGps: Bool = true) async {
@@ -147,6 +215,9 @@ final class WorkerAttendanceViewModel: ObservableObject {
             }
 
             loadingContext = false
+            if historyViewMode == .month, historyError == nil {
+                await ensureMonthLoaded(selectedHistoryMonth)
+            }
             if prefetchGps {
                 await refreshPrefetchedGps()
             }
@@ -384,6 +455,59 @@ final class WorkerAttendanceViewModel: ObservableObject {
             if err.isSessionExpired { onSessionExpired() }
         } catch {
             // Keep existing items on transient failure
+        }
+    }
+
+    func switchHistoryViewMode(_ mode: HistoryViewMode) async {
+        historyViewMode = mode
+        guard mode == .month else { return }
+        if let sel = selectedHistoryDateIso, !sel.hasPrefix(selectedHistoryMonth) {
+            selectedHistoryDateIso = nil
+        }
+        await ensureMonthLoaded(selectedHistoryMonth)
+    }
+
+    func shiftHistoryMonth(delta: Int, todayIso: String? = nil) async {
+        let currentMonth = String((todayIso ?? AttendanceDateUtils.todayIsoVietnam(now: nowProvider())).prefix(7))
+        let shifted = AttendanceDateUtils.shiftYearMonth(selectedHistoryMonth, delta: delta)
+        let target = min(shifted, currentMonth)
+        guard target != selectedHistoryMonth else { return }
+        selectedHistoryMonth = target
+        selectedHistoryDateIso = nil
+        await ensureMonthLoaded(target)
+    }
+
+    func ensureMonthLoaded(_ yearMonth: String, maxPages: Int = 8) async {
+        guard !loadingMonthHistory else { return }
+        loadingMonthHistory = true
+        defer { loadingMonthHistory = false }
+
+        var pagesFetched = 0
+        while historyHasMore && pagesFetched < maxPages {
+            if let oldestRecorded = historyItems.last?.recordedAt,
+               let oldestIso = AttendanceDateUtils.isoDateVietnam(fromTimestamp: oldestRecorded),
+               String(oldestIso.prefix(7)) < yearMonth {
+                break
+            }
+            do {
+                let next = try await workerService.fetchAttendanceHistory(page: historyPage + 1)
+                var merged = historyItems
+                let existing = Set(merged.map(\.eventId))
+                for item in next.items where !existing.contains(item.eventId) {
+                    merged.append(item)
+                }
+                historyItems = merged
+                historyHasMore = next.hasMore && !next.items.isEmpty
+                historyPage += 1
+                pagesFetched += 1
+            } catch is CancellationError {
+                return
+            } catch let err as PortalApiError {
+                if err.isSessionExpired { onSessionExpired() }
+                return
+            } catch {
+                return
+            }
         }
     }
 

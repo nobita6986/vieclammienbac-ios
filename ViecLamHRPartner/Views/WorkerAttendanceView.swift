@@ -39,23 +39,49 @@ struct WorkerAttendanceView: View {
             VStack(alignment: .leading, spacing: 14) {
                 heroPunchCard
 
-                HrpSectionHeading(title: "Lịch sử chấm công")
+                HStack(spacing: 8) {
+                    HrpSectionHeading(title: "Lịch sử chấm công")
+                    Spacer()
+                    historyModeToggle
+                }
 
-                AttendanceWeekStripView(
-                    selectedDateIso: viewModel.selectedHistoryDateIso,
-                    todayIso: todayIso,
-                    windowEndIso: $windowEndIso,
-                    markedDates: viewModel.historyMarkedDates,
-                    onSelectDate: { picked in
-                        viewModel.selectedHistoryDateIso = (viewModel.selectedHistoryDateIso == picked) ? nil : picked
-                    },
-                    onSelectAll: {
-                        viewModel.selectedHistoryDateIso = nil
-                    },
-                    onOpenDatePicker: {
-                        datePickerOpen = true
-                    }
-                )
+                if viewModel.historyViewMode == .month {
+                    AttendanceMonthCalendarView(
+                        selectedMonth: viewModel.selectedHistoryMonth,
+                        selectedDateIso: viewModel.selectedHistoryDateIso,
+                        todayIso: todayIso,
+                        dayMarkers: viewModel.historyDayMarkers,
+                        distinctDaysCount: viewModel.selectedMonthDistinctDaysCount,
+                        completedCount: viewModel.selectedMonthCompletedCount,
+                        incompleteCount: viewModel.selectedMonthIncompleteCount,
+                        loadingMonth: viewModel.loadingMonthHistory,
+                        onShiftMonth: { delta in
+                            Task { await viewModel.shiftHistoryMonth(delta: delta, todayIso: todayIso) }
+                        },
+                        onSelectDate: { picked in
+                            viewModel.selectedHistoryDateIso = (viewModel.selectedHistoryDateIso == picked) ? nil : picked
+                        },
+                        onSelectWholeMonth: {
+                            viewModel.selectedHistoryDateIso = nil
+                        }
+                    )
+                } else {
+                    AttendanceWeekStripView(
+                        selectedDateIso: viewModel.selectedHistoryDateIso,
+                        todayIso: todayIso,
+                        windowEndIso: $windowEndIso,
+                        markedDates: viewModel.historyMarkedDates,
+                        onSelectDate: { picked in
+                            viewModel.selectedHistoryDateIso = (viewModel.selectedHistoryDateIso == picked) ? nil : picked
+                        },
+                        onSelectAll: {
+                            viewModel.selectedHistoryDateIso = nil
+                        },
+                        onOpenDatePicker: {
+                            datePickerOpen = true
+                        }
+                    )
+                }
 
                 if let historyErr = viewModel.historyError, viewModel.contextError == nil {
                     HStack(spacing: 8) {
@@ -78,19 +104,21 @@ struct WorkerAttendanceView: View {
                     .accessibilityIdentifier("attendance_history_error_banner")
                 }
 
-                if !viewModel.loadingContext && viewModel.displayedHistoryItems.isEmpty && viewModel.contextError == nil && viewModel.historyError == nil {
+                if !viewModel.loadingContext && !viewModel.loadingMonthHistory && viewModel.displayedHistoryItems.isEmpty && viewModel.contextError == nil && viewModel.historyError == nil {
                     VStack(spacing: 8) {
                         Text(
                             viewModel.selectedHistoryDateIso.map {
                                 "Chưa có nhật ký chấm công trong ngày \(AttendanceDateUtils.formatIsoDateVi($0))."
-                            } ?? "Chưa có lượt chấm công nào được ghi nhận."
+                            } ?? (viewModel.historyViewMode == .month
+                                ? "Chưa có lượt chấm công nào trong \(AttendanceDateUtils.formatYearMonthHeadingVi(viewModel.selectedHistoryMonth))."
+                                : "Chưa có lượt chấm công nào được ghi nhận.")
                         )
                         .font(.footnote)
                         .foregroundStyle(SemanticColors.textSecondary)
                         .multilineTextAlignment(.center)
 
                         if viewModel.selectedHistoryDateIso != nil {
-                            Button("Xem tất cả") {
+                            Button(viewModel.historyViewMode == .month ? "Xem cả tháng" : "Xem tất cả") {
                                 viewModel.selectedHistoryDateIso = nil
                             }
                             .font(.caption.weight(.bold))
@@ -113,7 +141,7 @@ struct WorkerAttendanceView: View {
                     )
                 }
 
-                if viewModel.historyHasMore {
+                if shouldShowManualLoadMore {
                     HrpLoadMoreButton(
                         title: "Tải thêm lịch sử",
                         isLoading: viewModel.loadingMoreHistory
@@ -168,6 +196,9 @@ struct WorkerAttendanceView: View {
                         currentWindowEnd: nil,
                         todayIso: todayIso
                     )
+                    if let ym = AttendanceDateUtils.yearMonth(fromIsoDate: picked) {
+                        viewModel.selectedHistoryMonth = ym
+                    }
                     viewModel.selectedHistoryDateIso = picked
                 }
             )
@@ -640,6 +671,62 @@ struct WorkerAttendanceView: View {
         .accessibilityIdentifier("attendance_stale_open_shift_banner")
     }
 
+    private var shouldShowManualLoadMore: Bool {
+        guard !viewModel.loadingMonthHistory, viewModel.historyHasMore else { return false }
+        if viewModel.historyViewMode == .week { return true }
+        guard let oldestRecorded = viewModel.historyItems.last?.recordedAt,
+              let oldestIso = AttendanceDateUtils.isoDateVietnam(fromTimestamp: oldestRecorded) else {
+            return true
+        }
+        return String(oldestIso.prefix(7)) >= viewModel.selectedHistoryMonth
+    }
+
+    private var historyModeToggle: some View {
+        HStack(spacing: 4) {
+            historyModeChip(
+                title: "Tuần",
+                selected: viewModel.historyViewMode == .week,
+                id: "attendance_history_mode_week"
+            ) {
+                Task { await viewModel.switchHistoryViewMode(.week) }
+            }
+            historyModeChip(
+                title: "Tháng",
+                selected: viewModel.historyViewMode == .month,
+                id: "attendance_history_mode_month"
+            ) {
+                Task { await viewModel.switchHistoryViewMode(.month) }
+            }
+        }
+        .padding(3)
+        .background(SemanticColors.surfaceMuted, in: Capsule())
+        .overlay(Capsule().stroke(SemanticColors.borderSubtle, lineWidth: 0.7))
+    }
+
+    private func historyModeChip(
+        title: String,
+        selected: Bool,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            HapticsManager.selection()
+            action()
+        } label: {
+            Text(title)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(selected ? .white : SemanticColors.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    selected ? themeStore.palette.primary : Color.clear,
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
     private func projectNameMap(_ ctx: WorkerAttendanceContext) -> [String: String] {
         var map: [String: String] = [:]
         for ep in ctx.eligibleEpisodes { map[ep.projectId] = ep.projectDisplayName }
@@ -798,6 +885,233 @@ private struct AttendanceWeekStripView: View {
         .padding(.vertical, 10)
         .hrpCardSurface()
         .accessibilityIdentifier("attendance_history_week_strip")
+    }
+}
+
+private struct AttendanceMonthCalendarView: View {
+    let selectedMonth: String
+    let selectedDateIso: String?
+    let todayIso: String
+    let dayMarkers: [String: WorkerAttendanceViewModel.DayAttendanceMarker]
+    let distinctDaysCount: Int
+    let completedCount: Int
+    let incompleteCount: Int
+    let loadingMonth: Bool
+    let onShiftMonth: (Int) -> Void
+    let onSelectDate: (String) -> Void
+    let onSelectWholeMonth: () -> Void
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    private let weekdayHeaders = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+
+    private var currentMonth: String {
+        String(todayIso.prefix(7))
+    }
+
+    private var canAdvanceMonth: Bool {
+        selectedMonth < currentMonth
+    }
+
+    private var cells: [String?] {
+        AttendanceDateUtils.monthCalendarCells(for: selectedMonth)
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Button {
+                    HapticsManager.selection()
+                    onShiftMonth(-1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(SemanticColors.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .background(SemanticColors.surfaceMuted, in: Circle())
+                }
+                .accessibilityIdentifier("attendance_history_month_prev")
+
+                Text(AttendanceDateUtils.formatYearMonthHeadingVi(selectedMonth))
+                    .font(.subheadline.weight(.bold).monospacedDigit())
+                    .foregroundStyle(SemanticColors.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 4)
+
+                let wholeMonthSelected = selectedDateIso == nil
+                Button {
+                    HapticsManager.selection()
+                    onSelectWholeMonth()
+                } label: {
+                    Text("Cả tháng")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(wholeMonthSelected ? .white : SemanticColors.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            wholeMonthSelected ? themeStore.palette.primary : SemanticColors.surfaceMuted,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().stroke(
+                                wholeMonthSelected ? themeStore.palette.primary : SemanticColors.borderSubtle,
+                                lineWidth: 0.7
+                            )
+                        )
+                }
+                .accessibilityIdentifier("attendance_history_month_all_chip")
+
+                Button {
+                    HapticsManager.selection()
+                    onShiftMonth(1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(canAdvanceMonth ? SemanticColors.textPrimary : SemanticColors.textMuted)
+                        .frame(width: 30, height: 30)
+                        .background(SemanticColors.surfaceMuted.opacity(canAdvanceMonth ? 1.0 : 0.45), in: Circle())
+                }
+                .disabled(!canAdvanceMonth)
+                .accessibilityIdentifier("attendance_history_month_next")
+            }
+
+            HStack(spacing: 6) {
+                summaryPill(
+                    title: "Ngày công: \(distinctDaysCount)",
+                    bg: themeStore.palette.primaryLight,
+                    fg: themeStore.palette.primaryDark,
+                    id: "attendance_month_summary_days"
+                )
+                summaryPill(
+                    title: "Đủ lượt: \(completedCount)",
+                    bg: SemanticColors.successBg,
+                    fg: SemanticColors.successText,
+                    id: "attendance_month_summary_completed"
+                )
+                if incompleteCount > 0 {
+                    summaryPill(
+                        title: "Thiếu lượt: \(incompleteCount)",
+                        bg: SemanticColors.warningBg,
+                        fg: SemanticColors.warningText,
+                        id: "attendance_month_summary_incomplete"
+                    )
+                }
+                Spacer(minLength: 0)
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                ForEach(weekdayHeaders, id: \.self) { label in
+                    Text(label)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(SemanticColors.textMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 2)
+                }
+
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                    if let dateIso = cell {
+                        let isSelected = selectedDateIso == dateIso
+                        let isToday = dateIso == todayIso
+                        let isFuture = dateIso > todayIso
+                        let marker = dayMarkers[dateIso]
+
+                        Button {
+                            HapticsManager.selection()
+                            onSelectDate(dateIso)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text("\(AttendanceDateUtils.dayOfMonth(dateIso))")
+                                    .font(.caption2.weight(isSelected || isToday ? .bold : .medium).monospacedDigit())
+                                    .foregroundStyle(
+                                        isSelected
+                                            ? .white
+                                            : (isFuture
+                                                ? SemanticColors.textMuted.opacity(0.55)
+                                                : (isToday ? themeStore.palette.primary : SemanticColors.textPrimary))
+                                    )
+                                Circle()
+                                    .fill(dotColor(for: marker, isSelected: isSelected))
+                                    .frame(width: 5, height: 5)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(
+                                isSelected
+                                    ? themeStore.palette.primary
+                                    : (isToday ? themeStore.palette.primary.opacity(0.10) : SemanticColors.surfaceMuted.opacity(isFuture ? 0.35 : 1.0)),
+                                in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous)
+                                    .stroke(
+                                        isSelected
+                                            ? themeStore.palette.primary
+                                            : (isToday ? themeStore.palette.primary.opacity(0.45) : SemanticColors.borderSubtle.opacity(0.6)),
+                                        lineWidth: 0.7
+                                    )
+                            )
+                        }
+                        .disabled(isFuture)
+                        .accessibilityIdentifier("attendance_month_day_\(dateIso)")
+                    } else {
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                }
+            }
+
+            HStack(spacing: 12) {
+                legendDot(color: SemanticColors.successText, text: "Đủ lượt")
+                legendDot(color: SemanticColors.infoText, text: "Trong ca")
+                legendDot(color: SemanticColors.warningText, text: "Cần kiểm tra")
+                Spacer()
+                if loadingMonth {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .scaleEffect(0.75)
+                            .tint(themeStore.palette.primary)
+                        Text("Đang tải…")
+                            .font(.caption2)
+                            .foregroundStyle(SemanticColors.textSecondary)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .hrpCardSurface()
+        .accessibilityIdentifier("attendance_history_month_calendar")
+    }
+
+    private func summaryPill(title: String, bg: Color, fg: Color, id: String) -> some View {
+        Text(title)
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .foregroundStyle(fg)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(bg, in: Capsule())
+            .accessibilityIdentifier(id)
+    }
+
+    private func dotColor(
+        for marker: WorkerAttendanceViewModel.DayAttendanceMarker?,
+        isSelected: Bool
+    ) -> Color {
+        guard let marker else { return .clear }
+        if isSelected { return .white }
+        switch marker {
+        case .completed: return SemanticColors.successText
+        case .open: return SemanticColors.infoText
+        case .attention: return SemanticColors.warningText
+        }
+    }
+
+    private func legendDot(color: Color, text: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text)
+                .font(.caption2)
+                .foregroundStyle(SemanticColors.textMuted)
+        }
     }
 }
 

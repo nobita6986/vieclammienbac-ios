@@ -2,6 +2,8 @@ import Foundation
 
 struct WorkerPortalProfile: Equatable {
     let workerAccountId: String
+    let workerId: String?
+    let workerCode: String?
     let appUserId: String
     let displayName: String
     let cccdMasked: String
@@ -13,6 +15,38 @@ struct WorkerPortalProfile: Equatable {
     let verifiedEpisodeCount: Int
     let version: Int
     var cccdPlain: String?
+
+    init(
+        workerAccountId: String,
+        workerId: String? = nil,
+        workerCode: String? = nil,
+        appUserId: String,
+        displayName: String,
+        cccdMasked: String,
+        cccdLast4: String,
+        accountState: String,
+        activatedAt: String?,
+        mustChangePassword: Bool,
+        passwordChangedAt: String?,
+        verifiedEpisodeCount: Int,
+        version: Int,
+        cccdPlain: String? = nil
+    ) {
+        self.workerAccountId = workerAccountId
+        self.workerId = workerId
+        self.workerCode = workerCode
+        self.appUserId = appUserId
+        self.displayName = displayName
+        self.cccdMasked = cccdMasked
+        self.cccdLast4 = cccdLast4
+        self.accountState = accountState
+        self.activatedAt = activatedAt
+        self.mustChangePassword = mustChangePassword
+        self.passwordChangedAt = passwordChangedAt
+        self.verifiedEpisodeCount = verifiedEpisodeCount
+        self.version = version
+        self.cccdPlain = cccdPlain
+    }
 
     var cccdDisplay: String {
         cccdPlain?.nilIfEmpty ?? cccdMasked
@@ -416,6 +450,37 @@ enum AttendanceDateUtils {
         guard let date = parseUtcNoonDate(isoDate) else { return isoDate }
         let comps = utcNoonCalendar.dateComponents([.year, .month], from: date)
         return String(format: "Tháng %02d, %d", comps.month ?? 1, comps.year ?? 2026)
+    }
+
+    static func yearMonth(fromIsoDate isoDate: String) -> String? {
+        guard isValidIsoDate(isoDate) else { return nil }
+        return String(isoDate.trimmingCharacters(in: .whitespacesAndNewlines).prefix(7))
+    }
+
+    static func shiftYearMonth(_ yearMonth: String, delta: Int) -> String {
+        PartnerFinanceFormatters.shiftYearMonth(yearMonth, delta: delta)
+    }
+
+    static func formatYearMonthHeadingVi(_ yearMonth: String) -> String {
+        formatMonthYearVi("\(yearMonth)-01")
+    }
+
+    static func monthCalendarCells(for yearMonth: String) -> [String?] {
+        let trimmed = yearMonth.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let firstDay = parseUtcNoonDate("\(trimmed)-01"),
+              let daysRange = utcNoonCalendar.range(of: .day, in: .month, for: firstDay) else {
+            return []
+        }
+        let weekday = utcNoonCalendar.component(.weekday, from: firstDay)
+        let leadingBlanks = (weekday + 5) % 7
+        var cells = [String?](repeating: nil, count: leadingBlanks)
+        for day in 1...daysRange.count {
+            cells.append(String(format: "%@-%02d", trimmed, day))
+        }
+        while cells.count % 7 != 0 {
+            cells.append(nil)
+        }
+        return cells
     }
 
     static func addDays(_ isoDate: String, deltaDays: Int) -> String {
