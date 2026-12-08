@@ -16,6 +16,8 @@ final class WorkerPortalService {
         }
         return WorkerPortalProfile(
             workerAccountId: (p["worker_account_id"] as? String) ?? "",
+            workerId: (p["worker_id"] as? String)?.nilIfEmpty,
+            workerCode: (p["worker_code"] as? String)?.nilIfEmpty,
             appUserId: (p["app_user_id"] as? String) ?? "",
             displayName: ((p["display_name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             cccdMasked: (p["cccd_masked"] as? String) ?? "************",

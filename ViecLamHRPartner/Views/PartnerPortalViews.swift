@@ -89,6 +89,24 @@ struct PartnerProfileView: View {
                 .padding(16)
                 .hrpCardSurface()
 
+                if actor.mustChangePassword {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(SemanticColors.warningText)
+                        Text("Vui lòng đổi mật khẩu mặc định để bảo mật tài khoản đối tác.")
+                            .font(.caption)
+                            .foregroundStyle(SemanticColors.warningText)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            .stroke(SemanticColors.warningBorder, lineWidth: 0.8)
+                    )
+                    .accessibilityIdentifier("partner_must_change_password_notice")
+                }
+
                 Button {
                     HapticsManager.lightImpact()
                     onOpenChangePassword()
@@ -822,7 +840,25 @@ struct PartnerFinanceView: View {
         .padding(14)
         .hrpCardSurface()
 
-        ForEach(ov.subLedgers) { ledger in
+        if !ov.summary.hasAnyLedger || ov.subLedgers.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.title3)
+                    .foregroundStyle(SemanticColors.textMuted)
+                Text("Chưa có sổ công nợ")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                Text("Các khoản công nợ theo dự án sẽ hiển thị tại đây khi phát sinh giao dịch.")
+                    .font(.caption)
+                    .foregroundStyle(SemanticColors.textMuted)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .hrpCardSurface()
+            .accessibilityIdentifier("partner_finance_overview_empty")
+        } else {
+            ForEach(ov.subLedgers) { ledger in
             VStack(alignment: .leading, spacing: 5) {
                 Text(ledger.projectDisplayName ?? PartnerFinanceFormatters.ledgerScopeLabel(ledger.ledgerScope))
                     .font(.subheadline.weight(.bold))
@@ -844,6 +880,7 @@ struct PartnerFinanceView: View {
             }
             .padding(12)
             .hrpCardSurface()
+        }
         }
     }
 
@@ -1127,7 +1164,22 @@ struct PartnerFinanceView: View {
         .padding(14)
         .hrpCardSurface()
 
-        ForEach(rep.rows) { row in
+        if rep.rows.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.title3)
+                    .foregroundStyle(SemanticColors.textMuted)
+                Text("Không có sổ công nợ phát sinh trong kỳ này.")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .hrpCardSurface()
+            .accessibilityIdentifier("partner_finance_monthly_empty")
+        } else {
+            ForEach(rep.rows) { row in
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(row.projectDisplayName) (\(PartnerFinanceFormatters.contractTypeLabel(row.contractType)))")
                     .font(.caption.weight(.bold))
@@ -1146,6 +1198,7 @@ struct PartnerFinanceView: View {
             }
             .padding(12)
             .hrpCardSurface()
+        }
         }
     }
 

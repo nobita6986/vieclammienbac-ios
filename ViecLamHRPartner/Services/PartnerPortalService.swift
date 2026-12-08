@@ -389,6 +389,8 @@ final class PartnerPortalService {
     private static func optionalMinorString(_ raw: Any?) -> String? {
         guard !(raw is NSNull), raw != nil else { return nil }
         if let s = optionalCleanString(raw) { return s }
+        guard !(raw is Bool) else { return nil }
+        if let i64 = raw as? Int64 { return "\(i64)" }
         if let i = raw as? Int { return "\(i)" }
         return nil
     }
@@ -426,6 +428,8 @@ final class PartnerPortalService {
         if let s = raw as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return s.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        guard !(raw is Bool) else { return "0" }
+        if let i64 = raw as? Int64 { return "\(i64)" }
         if let i = raw as? Int { return "\(i)" }
         return "0"
     }

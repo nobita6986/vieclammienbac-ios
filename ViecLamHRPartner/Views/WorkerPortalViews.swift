@@ -47,6 +47,9 @@ struct WorkerProfileView: View {
                         .foregroundStyle(themeStore.palette.primary)
                     }
 
+                    if let workerCode = profile?.workerCode?.nilIfEmpty {
+                        infoRow("Mã hồ sơ NLĐ", value: workerCode)
+                    }
                     let cccdValue = profile?.cccdPlain
                         ?? actor.workerAccount?.cccdDisplay
                         ?? profile?.cccdMasked
@@ -63,13 +66,13 @@ struct WorkerProfileView: View {
                         value: "\(profile?.verifiedEpisodeCount ?? actor.workerAccount?.verifiedEpisodeCount ?? 0) đợt làm việc"
                     )
                     if let activated = profile?.activatedAt {
-                        infoRow("Kích hoạt lúc", value: String(activated.prefix(10)))
+                        infoRow("Kích hoạt lúc", value: AttendanceDateUtils.formatIsoDateVi(String(activated.prefix(10))))
                     }
                 }
                 .padding(16)
                 .hrpCardSurface()
 
-                if actor.mustChangePassword {
+                if profile?.mustChangePassword ?? actor.mustChangePassword {
                     HStack(spacing: 10) {
                         Image(systemName: "info.circle.fill")
                             .foregroundStyle(SemanticColors.infoText)
@@ -198,42 +201,130 @@ struct WorkerProfileView: View {
     }
 }
 
+@MainActor
+final class WorkerEpisodesViewModel: ObservableObject {
+    @Published var episodes: [WorkerEpisodeSummary] = []
+    @Published var page: Int = 1
+    @Published var pageSize: Int = 25
+    @Published var total: Int = 0
+    @Published var loading: Bool = true
+    @Published var isLoadingMore: Bool = false
+    @Published var errorMessage: String? = nil
+    @Published var sessionExpired: Bool = false
+
+    private let workerService: WorkerPortalService
+
+    init(workerService: WorkerPortalService) {
+        self.workerService = workerService
+    }
+
+    var canLoadMore: Bool {
+        !loading && !isLoadingMore && episodes.count < total
+    }
+
+    func loadInitial() async {
+        loading = true
+        errorMessage = nil
+        defer { loading = false }
+        do {
+            let res = try await workerService.fetchEpisodes(page: 1, pageSize: pageSize)
+            episodes = res.episodes
+            page = res.page
+            pageSize = res.pageSize
+            total = res.total
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                sessionExpired = true
+                return
+            }
+            if err.statusCode == 404 || err.backendCode == "WORKER_EPISODE_NOT_FOUND" {
+                episodes = []
+                page = 1
+                total = 0
+                errorMessage = nil
+                return
+            }
+            errorMessage = err.message
+        } catch {
+            errorMessage = "Không thể tải lịch sử làm việc."
+        }
+    }
+
+    func loadMore() async {
+        guard canLoadMore else { return }
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        let nextPage = page + 1
+        do {
+            let res = try await workerService.fetchEpisodes(page: nextPage, pageSize: pageSize)
+            var seen = Set(episodes.map(\.entryId))
+            let merged = episodes + res.episodes.filter { seen.insert($0.entryId).inserted }
+            episodes = merged
+            page = res.page
+            pageSize = res.pageSize
+            total = max(res.total, merged.count)
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            if err.isSessionExpired {
+                sessionExpired = true
+                return
+            }
+            errorMessage = err.message
+        } catch {
+            errorMessage = "Không thể tải thêm đợt làm việc."
+        }
+    }
+}
+
 struct WorkerEpisodesView: View {
     let workerService: WorkerPortalService
     let onSessionExpired: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
-    @State private var episodes: [WorkerEpisodeSummary] = []
-    @State private var loading: Bool = true
-    @State private var errorMessage: String? = nil
+    @StateObject private var viewModel: WorkerEpisodesViewModel
     @State private var selectedEntryId: String? = nil
+
+    init(workerService: WorkerPortalService, onSessionExpired: @escaping () -> Void) {
+        self.workerService = workerService
+        self.onSessionExpired = onSessionExpired
+        _viewModel = StateObject(wrappedValue: WorkerEpisodesViewModel(workerService: workerService))
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 HrpSectionHeading(title: "Lịch sử làm việc")
 
-                if loading {
+                if viewModel.loading && viewModel.episodes.isEmpty {
                     ProgressView()
                         .tint(themeStore.palette.primary)
                         .frame(maxWidth: .infinity)
                         .padding(24)
-                } else if let errorMessage {
+                } else if let errorMessage = viewModel.errorMessage, viewModel.episodes.isEmpty {
                     Text(errorMessage)
                         .font(.caption)
                         .foregroundStyle(SemanticColors.dangerText)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                } else if episodes.isEmpty {
-                    Text("Chưa có lịch sử đợt làm việc nào được liên kết.")
+                } else if viewModel.episodes.isEmpty {
+                    Text("Chưa có lịch sử làm việc được xác nhận.")
                         .font(.footnote)
                         .foregroundStyle(SemanticColors.textSecondary)
                         .padding(16)
                         .frame(maxWidth: .infinity)
                         .hrpCardSurface()
+                        .accessibilityIdentifier("worker_episodes_empty")
                 } else {
-                    ForEach(episodes) { ep in
+                    Text("Đang hiển thị \(viewModel.episodes.count) / \(viewModel.total) đợt làm việc")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(SemanticColors.textSecondary)
+                        .accessibilityIdentifier("worker_episodes_count_header")
+
+                    ForEach(viewModel.episodes) { ep in
                         Button {
                             HapticsManager.lightImpact()
                             selectedEntryId = ep.entryId
@@ -253,9 +344,14 @@ struct WorkerEpisodesView: View {
                                 Text("Mã NV: \(ep.employeeCode) · \(ep.laborTypeDisplay)")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(SemanticColors.textSecondary)
-                                Text("Ngày vào làm: \(ep.firstWorkDate)")
+                                Text("Ngày vào làm: \(AttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate))")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(SemanticColors.textMuted)
+                                if let leaveDate = ep.leaveDate?.nilIfEmpty {
+                                    Text("Ngày nghỉ: \(AttendanceDateUtils.formatIsoDateVi(leaveDate))")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(SemanticColors.textMuted)
+                                }
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -264,13 +360,26 @@ struct WorkerEpisodesView: View {
                         .buttonStyle(HrpPressableButtonStyle())
                         .accessibilityIdentifier("worker_episode_\(ep.entryId)")
                     }
+
+                    if viewModel.canLoadMore {
+                        HrpLoadMoreButton(
+                            title: "Tải thêm đợt làm việc",
+                            isLoading: viewModel.isLoadingMore
+                        ) {
+                            Task { await viewModel.loadMore() }
+                        }
+                        .accessibilityIdentifier("worker_episodes_load_more")
+                    }
                 }
             }
             .padding(16)
         }
         .background(themeStore.palette.background)
-        .refreshable { await load() }
-        .task { await load() }
+        .refreshable { await viewModel.loadInitial() }
+        .task { await viewModel.loadInitial() }
+        .onChange(of: viewModel.sessionExpired) { expired in
+            if expired { onSessionExpired() }
+        }
         .sheet(item: Binding(
             get: { selectedEntryId.map { EpisodeSheetItem(entryId: $0) } },
             set: { selectedEntryId = $0?.entryId }
@@ -283,27 +392,6 @@ struct WorkerEpisodesView: View {
             .environmentObject(themeStore)
         }
         .accessibilityIdentifier("worker_episodes_screen")
-    }
-
-    @MainActor
-    private func load() async {
-        loading = true
-        errorMessage = nil
-        defer { loading = false }
-        do {
-            let page = try await workerService.fetchEpisodes(page: 1)
-            episodes = page.episodes
-        } catch is CancellationError {
-            return
-        } catch let err as PortalApiError {
-            if err.isSessionExpired {
-                onSessionExpired()
-                return
-            }
-            errorMessage = err.message
-        } catch {
-            errorMessage = "Không thể tải lịch sử làm việc."
-        }
     }
 }
 
@@ -340,14 +428,19 @@ private struct WorkerEpisodeDetailSheet: View {
                             row("Dự án", value: d.projectName)
                             row("Mã nhân viên", value: d.employeeCode)
                             row("Hình thức", value: d.laborTypeDisplay)
-                            row("Ngày vào làm", value: d.firstWorkDate)
+                            row("Ngày vào làm", value: AttendanceDateUtils.formatIsoDateVi(d.firstWorkDate))
                             row("Trạng thái", value: WorkerFormatters.formatEmploymentStatusVi(d.employmentStatus))
-                            if let eff = d.employmentStatusEffectiveDate { row("Hiệu lực từ", value: eff) }
-                            if let leave = d.leaveDate { row("Ngày nghỉ", value: leave) }
-                            if let rec = d.recruiterName { row("Người tuyển dụng", value: rec) }
+                            if let eff = d.employmentStatusEffectiveDate?.nilIfEmpty {
+                                row("Hiệu lực từ", value: AttendanceDateUtils.formatIsoDateVi(eff))
+                            }
+                            if let leave = d.leaveDate?.nilIfEmpty {
+                                row("Ngày nghỉ", value: AttendanceDateUtils.formatIsoDateVi(leave))
+                            }
+                            if let rec = d.recruiterName?.nilIfEmpty { row("Người tuyển dụng", value: rec) }
+                            row("Ngày sinh", value: d.dateOfBirth?.nilIfEmpty.map(AttendanceDateUtils.formatIsoDateVi) ?? "Chưa cập nhật")
                             row("CCCD", value: d.cccdMasked)
-                            if let phone = d.phoneMasked { row("SĐT", value: phone) }
-                            if let addr = d.addressMasked { row("Địa chỉ", value: addr) }
+                            if let phone = d.phoneMasked?.nilIfEmpty { row("SĐT", value: phone) }
+                            if let addr = d.addressMasked?.nilIfEmpty { row("Địa chỉ", value: addr) }
                         }
                         .padding(14)
                         .hrpCardSurface()
@@ -360,7 +453,7 @@ private struct WorkerEpisodeDetailSheet: View {
                                         Text(WorkerFormatters.formatEmploymentStatusVi(ev.status))
                                             .font(.caption.weight(.semibold))
                                         Spacer()
-                                        Text(ev.effectiveDate ?? String(ev.appliedAt.prefix(10)))
+                                        Text(AttendanceDateUtils.formatIsoDateVi(ev.effectiveDate?.nilIfEmpty ?? String(ev.appliedAt.prefix(10))))
                                             .font(.caption2.monospacedDigit())
                                             .foregroundStyle(SemanticColors.textSecondary)
                                     }

@@ -2,6 +2,8 @@ import Foundation
 
 struct WorkerPortalProfile: Equatable {
     let workerAccountId: String
+    let workerId: String?
+    let workerCode: String?
     let appUserId: String
     let displayName: String
     let cccdMasked: String
@@ -13,6 +15,38 @@ struct WorkerPortalProfile: Equatable {
     let verifiedEpisodeCount: Int
     let version: Int
     var cccdPlain: String?
+
+    init(
+        workerAccountId: String,
+        workerId: String? = nil,
+        workerCode: String? = nil,
+        appUserId: String,
+        displayName: String,
+        cccdMasked: String,
+        cccdLast4: String,
+        accountState: String,
+        activatedAt: String?,
+        mustChangePassword: Bool,
+        passwordChangedAt: String?,
+        verifiedEpisodeCount: Int,
+        version: Int,
+        cccdPlain: String? = nil
+    ) {
+        self.workerAccountId = workerAccountId
+        self.workerId = workerId
+        self.workerCode = workerCode
+        self.appUserId = appUserId
+        self.displayName = displayName
+        self.cccdMasked = cccdMasked
+        self.cccdLast4 = cccdLast4
+        self.accountState = accountState
+        self.activatedAt = activatedAt
+        self.mustChangePassword = mustChangePassword
+        self.passwordChangedAt = passwordChangedAt
+        self.verifiedEpisodeCount = verifiedEpisodeCount
+        self.version = version
+        self.cccdPlain = cccdPlain
+    }
 
     var cccdDisplay: String {
         cccdPlain?.nilIfEmpty ?? cccdMasked

@@ -62,6 +62,13 @@ struct PortalAppShellView: View {
                     isWorkerVoluntaryNotice: actor.isWorker,
                     onSessionExpired: { handleSessionExpired() },
                     onSuccess: { msg in
+                        if currentActor?.workerAccount != nil {
+                            currentActor?.workerAccount?.mustChangePassword = false
+                        }
+                        if currentActor?.partnerAccount != nil {
+                            currentActor?.partnerAccount?.mustChangePassword = false
+                        }
+                        sessionEpoch += 1
                         toastState = (msg, .success)
                     }
                 )

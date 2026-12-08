@@ -38,8 +38,12 @@ struct ViecLamHRPartnerApp: App {
             .preferredColorScheme(.light)
             .tint(themeStore.palette.primary)
             .onOpenURL { url in
-                let path = url.path.isEmpty ? "/" : url.path
-                pendingDeepLinkPath = path
+                if let path = PortalRouteGuard.extractDeepLinkPath(
+                    from: url,
+                    allowedHost: PortalEnvironment.defaultServerHost
+                ) {
+                    pendingDeepLinkPath = path
+                }
             }
         }
     }
