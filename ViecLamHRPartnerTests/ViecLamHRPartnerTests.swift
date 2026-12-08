@@ -1804,4 +1804,148 @@ final class ViecLamHRPartnerTests: XCTestCase {
             "/viec-lam"
         )
     }
+
+    // 17. Monthly attendance calendar cells, auto-pagination across month boundaries, markers & summary counts
+    @MainActor
+    func testAttendanceMonthlyHistoryCalendarAndAutoPagination() async throws {
+        // 2026-12-01 is Tuesday -> 1 leading nil (Mon), 31 dates, padded to multiple of 7 (35 cells)
+        let decCells = AttendanceDateUtils.monthCalendarCells(for: "2026-12")
+        XCTAssertEqual(decCells.count, 35)
+        XCTAssertNil(decCells[0])
+        XCTAssertEqual(decCells[1], "2026-12-01")
+        XCTAssertEqual(decCells.compactMap { $0 }.count, 31)
+        XCTAssertEqual(AttendanceDateUtils.formatYearMonthHeadingVi("2026-12"), "Tháng 12, 2026")
+
+        var fetchedHistoryPages: [Int] = []
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/attendance/context" {
+                let ctx: [String: Any] = [
+                    "worker_account_id": "w1",
+                    "server_now": "2026-12-08T04:00:00Z",
+                    "today_vn": "2026-12-08",
+                    "eligible_episodes": [],
+                    "selection_required": false,
+                    "ineligible_episodes": [],
+                    "h_max_hours": 16,
+                    "photo_required": true,
+                    "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: ctx))
+            }
+            if path == "/api/worker/attendance/history" {
+                let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+                let page = Int(query.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+                fetchedHistoryPages.append(page)
+                if page == 1 {
+                    let p1: [String: Any] = [
+                        "items": [
+                            [
+                                "event_id": "ev-dec-8",
+                                "checkout_event_id": "ev-dec-8-out",
+                                "project": "Compal",
+                                "recorded_at": "2026-12-08T01:00:00Z",
+                                "checkout_at": "2026-12-08T10:00:00Z",
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "AVAILABLE",
+                                "status": "COMPLETED"
+                            ],
+                            [
+                                "event_id": "ev-dec-7",
+                                "checkout_event_id": NSNull(),
+                                "project": "Compal",
+                                "recorded_at": "2026-12-07T01:00:00Z",
+                                "checkout_at": NSNull(),
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "NONE",
+                                "status": "OPEN"
+                            ]
+                        ],
+                        "has_more": true
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: p1))
+                }
+                if page == 2 {
+                    let p2: [String: Any] = [
+                        "items": [
+                            [
+                                "event_id": "ev-dec-2",
+                                "checkout_event_id": NSNull(),
+                                "project": "Compal",
+                                "recorded_at": "2026-12-02T01:00:00Z",
+                                "checkout_at": NSNull(),
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "NONE",
+                                "status": "MISSING_CHECKOUT"
+                            ],
+                            [
+                                "event_id": "ev-nov-29",
+                                "checkout_event_id": "ev-nov-29-out",
+                                "project": "Alpha",
+                                "recorded_at": "2026-11-29T01:00:00Z",
+                                "checkout_at": "2026-11-29T10:00:00Z",
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "AVAILABLE",
+                                "status": "COMPLETED"
+                            ]
+                        ],
+                        "has_more": true
+                    ]
+                    return (200, [:], try JSONSerialization.data(withJSONObject: p2))
+                }
+                let p3: [String: Any] = [
+                    "items": [[
+                        "event_id": "ev-nov-15",
+                        "checkout_event_id": "ev-nov-15-out",
+                        "project": "Alpha",
+                        "recorded_at": "2026-11-15T01:00:00Z",
+                        "checkout_at": "2026-11-15T10:00:00Z",
+                        "checkin_photo_state": "AVAILABLE",
+                        "checkout_photo_state": "AVAILABLE",
+                        "status": "COMPLETED"
+                    ]],
+                    "has_more": false
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: p3))
+            }
+            return (404, [:], Data())
+        }
+
+        let fixedNow = AttendanceDateUtils.parseUtcNoonDate("2026-12-08")!
+        let vm = WorkerAttendanceViewModel(
+            workerService: WorkerPortalService(httpClient: makeMockClient()),
+            locationProvider: MockLocationProvider(),
+            nowProvider: { fixedNow }
+        )
+
+        await vm.loadAll(prefetchGps: false)
+        XCTAssertEqual(fetchedHistoryPages, [1])
+        XCTAssertEqual(vm.selectedHistoryMonth, "2026-12")
+        XCTAssertEqual(vm.displayedHistoryItems.count, 2)
+
+        // Switching to month mode auto-fetches page 2 (Dec 2 & Nov 29) and STOPS before page 3
+        await vm.switchHistoryViewMode(.month)
+        XCTAssertEqual(fetchedHistoryPages, [1, 2])
+        XCTAssertEqual(vm.displayedHistoryItems.map(\.eventId), ["ev-dec-8", "ev-dec-7", "ev-dec-2"])
+        XCTAssertEqual(vm.selectedMonthDistinctDaysCount, 3)
+        XCTAssertEqual(vm.selectedMonthCompletedCount, 1)
+        XCTAssertEqual(vm.selectedMonthIncompleteCount, 1)
+        XCTAssertEqual(vm.historyDayMarkers["2026-12-08"], .completed)
+        XCTAssertEqual(vm.historyDayMarkers["2026-12-07"], .open)
+        XCTAssertEqual(vm.historyDayMarkers["2026-12-02"], .attention)
+
+        // Filtering single day inside month mode & clearing back to whole month
+        vm.selectedHistoryDateIso = "2026-12-07"
+        XCTAssertEqual(vm.displayedHistoryItems.map(\.eventId), ["ev-dec-7"])
+        vm.selectedHistoryDateIso = nil
+        XCTAssertEqual(vm.displayedHistoryItems.count, 3)
+
+        // Shifting to previous month ("2026-11") fetches page 3 and displays both Nov items
+        await vm.shiftHistoryMonth(delta: -1, todayIso: "2026-12-08")
+        XCTAssertEqual(vm.selectedHistoryMonth, "2026-11")
+        XCTAssertEqual(fetchedHistoryPages, [1, 2, 3])
+        XCTAssertEqual(vm.displayedHistoryItems.map(\.eventId), ["ev-nov-29", "ev-nov-15"])
+        XCTAssertEqual(vm.selectedMonthDistinctDaysCount, 2)
+        XCTAssertEqual(vm.selectedMonthCompletedCount, 2)
+    }
 }
