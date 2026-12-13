@@ -41,8 +41,18 @@ struct PortalApiError: Error, Equatable {
         self.diagnostic = diagnostic
     }
 
+    private static let nonSessionExpired401Codes: Set<String> = [
+        "AUTH_INVALID_CURRENT_PASSWORD",
+        "CURRENT_PASSWORD_INVALID",
+        "AUTH_INVALID_CREDENTIALS"
+    ]
+
     var isSessionExpired: Bool {
-        statusCode == 401 || backendCode == "UNAUTHENTICATED" || backendCode == "AUTH_UNAUTHENTICATED"
+        let normalized = backendCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if Self.nonSessionExpired401Codes.contains(normalized) {
+            return false
+        }
+        return statusCode == 401 || normalized == "UNAUTHENTICATED" || normalized == "AUTH_UNAUTHENTICATED"
     }
 
     var isForbidden: Bool {
@@ -90,6 +100,9 @@ struct PortalApiError: Error, Equatable {
             ?? "HTTP_\(statusCode)"
         let code = rawCode.uppercased()
 
+        let backendMessage = (json?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (nested?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+
         let field = (json?["field"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             ?? (nested?["field"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
 
@@ -101,12 +114,16 @@ struct PortalApiError: Error, Equatable {
 
         let message: String
         switch true {
+        case code == "AUTH_INVALID_CURRENT_PASSWORD" || code == "CURRENT_PASSWORD_INVALID":
+            message = "Mật khẩu hiện tại không chính xác."
+        case code == "AUTH_INVALID_CREDENTIALS":
+            message = "Thông tin đăng nhập không chính xác."
         case statusCode == 401 || code == "UNAUTHENTICATED" || code == "AUTH_UNAUTHENTICATED":
             message = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+        case code == "MAINTENANCE_MODE":
+            message = backendMessage ?? "Hệ thống đang bảo trì. Vui lòng thử lại sau."
         case code == "WORKER_ATTENDANCE_PHOTO_EXPIRED" || statusCode == 410:
             message = "Ảnh chấm công chỉ hiển thị trong 60 ngày."
-        case code == "AUTH_INVALID_CREDENTIALS":
-            message = "Thông tin đăng nhập chưa chính xác."
         case code == "AUTH_LOGIN_MODE_MISMATCH":
             message = "Loại tài khoản không đúng với tab đăng nhập đang chọn hoặc không được phép trên cổng Việc làm."
         case code == "ACCOUNT_PENDING_ACTIVATION":
@@ -119,13 +136,13 @@ struct PortalApiError: Error, Equatable {
             message = "Tài khoản không có quyền truy cập cổng Người lao động."
         case code == "PARTNER_FORBIDDEN":
             message = "Tài khoản không có quyền truy cập chức năng này."
+        case code == "PARTNER_INVALID":
+            message = "Thông tin hồ sơ đối tác chưa hợp lệ. Vui lòng kiểm tra lại."
         case code == "CSRF_REJECTED":
             message = "Yêu cầu không hợp lệ về nguồn gốc truy cập. Vui lòng cập nhật app hoặc thử lại."
-        case code == "PASSWORD_CHANGE_INVALID" || code == "PASSWORD_POLICY_REJECTED":
-            message = "Mật khẩu mới cần tối thiểu 8 ký tự và không được trùng mật khẩu mặc định."
-        case code == "CURRENT_PASSWORD_INVALID":
-            message = "Mật khẩu hiện tại chưa chính xác."
-        case code == "VERSION_CONFLICT":
+        case code == "AUTH_PASSWORD_TOO_WEAK" || code == "PASSWORD_CHANGE_INVALID" || code == "PASSWORD_POLICY_REJECTED":
+            message = "Mật khẩu mới chưa đủ mạnh. Vui lòng chọn mật khẩu tối thiểu 8 ký tự và không dùng mật khẩu mặc định."
+        case code == "PARTNER_CONFLICT" || code == "VERSION_CONFLICT":
             message = "Hồ sơ đã được cập nhật ở nơi khác. Vui lòng tải lại và thử lại."
         case code == "WORKER_ATTENDANCE_OUT_OF_RADIUS":
             message = "Bạn đang ở ngoài phạm vi 200 m của dự án nên chưa thể chấm công."
@@ -147,7 +164,7 @@ struct PortalApiError: Error, Equatable {
             message = "Không tìm thấy ca đang mở hợp lệ để chấm công Ra."
         case code == "WORKER_ATTENDANCE_SHIFT_PAIR_WINDOW_EXCEEDED" || code == "WORKER_ATTENDANCE_SHIFT_ALREADY_AUTO_CLOSED":
             message = "Ca mở trước đó đã quá giới hạn thời gian ghép cặp."
-        case code == "WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH":
+        case code == "OPEN_SHIFT_PROJECT_MISMATCH" || code == "WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH":
             message = "Dự án hiện tại không khớp với ca đang mở. Hệ thống sẽ tải lại trạng thái ca."
         case code == "WORKER_ATTENDANCE_PROJECT_CHANGED":
             message = "Dự án chấm công đã thay đổi. Vui lòng kiểm tra lại dự án trước khi chấm công."
@@ -201,6 +218,7 @@ final class PortalHttpClient {
     let normalizedBaseUrl: String
     let origin: String
     let cookieStore: HostScopedCookieStore
+    private let firstPartyHost: String
     private let session: URLSession
     private let diagnosticHandler: ((HttpCallDiagnostic) -> Void)?
 
@@ -213,6 +231,7 @@ final class PortalHttpClient {
         let normalized = Self.normalizeBaseUrl(baseUrl)
         self.normalizedBaseUrl = normalized
         self.origin = Self.resolveOrigin(normalized)
+        self.firstPartyHost = URL(string: normalized)?.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         self.cookieStore = cookieStore
         self.diagnosticHandler = diagnosticHandler
 
@@ -404,6 +423,23 @@ final class PortalHttpClient {
         500_000_000
     ]
 
+    func isFirstPartyApiUrl(_ url: URL?) -> Bool {
+        guard let host = url?.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty,
+              !firstPartyHost.isEmpty else {
+            return false
+        }
+        return host == firstPartyHost
+    }
+
+    func applyFirstPartyHeaders(to request: inout URLRequest) {
+        // Never leak custom app headers onto external presigned storage URLs (R2/S3).
+        guard isFirstPartyApiUrl(request.url) else { return }
+        request.setValue(PortalEnvironment.appVersionHeaderValue, forHTTPHeaderField: "X-App-Version")
+        request.setValue(PortalEnvironment.appBuildHeaderValue, forHTTPHeaderField: "X-App-Build")
+        request.setValue(PortalEnvironment.appIdHeaderValue, forHTTPHeaderField: "X-App-Id")
+    }
+
     private func executeData(
         request: URLRequest,
         step: String,
@@ -420,6 +456,7 @@ final class PortalHttpClient {
             var req = request
             // Disable HTTP/3 (QUIC) to prevent Cloudflare alt-svc UDP/QUIC socket drops on mobile networks
             req.assumesHTTP3Capable = false
+            applyFirstPartyHeaders(to: &req)
             if attempt > 1 {
                 req.setValue("close", forHTTPHeaderField: "Connection")
             }
@@ -603,7 +640,30 @@ enum PortalEnvironment {
     static var appDisplayVersion: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "APP_DISPLAY_VERSION") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "1.0.14.08122026")
+        return (raw?.isEmpty == false ? raw! : "1.0.14.13122026")
+    }
+
+    static var appVersionHeaderValue: String {
+        if let raw = (Bundle.main.object(forInfoDictionaryKey: "APP_DISPLAY_VERSION") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw
+        }
+        if let short = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !short.isEmpty {
+            return short
+        }
+        return "1.0.14.13122026"
+    }
+
+    static var appBuildHeaderValue: String {
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (raw?.isEmpty == false ? raw! : "23")
+    }
+
+    static var appIdHeaderValue: String {
+        let raw = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (raw?.isEmpty == false ? raw! : "vn.hrp.jobs")
     }
 }
 
