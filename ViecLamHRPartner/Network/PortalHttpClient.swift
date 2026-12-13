@@ -640,7 +640,7 @@ enum PortalEnvironment {
     static var appDisplayVersion: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "APP_DISPLAY_VERSION") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "1.0.15.13122026")
+        return (raw?.isEmpty == false ? raw! : "1.0.14.13122026")
     }
 
     static var appVersionHeaderValue: String {
@@ -652,13 +652,13 @@ enum PortalEnvironment {
             .trimmingCharacters(in: .whitespacesAndNewlines), !short.isEmpty {
             return short
         }
-        return "1.0.15.13122026"
+        return "1.0.14.13122026"
     }
 
     static var appBuildHeaderValue: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "22")
+        return (raw?.isEmpty == false ? raw! : "23")
     }
 
     static var appIdHeaderValue: String {
