@@ -1948,4 +1948,306 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(vm.selectedMonthDistinctDaysCount, 2)
         XCTAssertEqual(vm.selectedMonthCompletedCount, 2)
     }
+
+    // 18. 401 AUTH_INVALID_CURRENT_PASSWORD / AUTH_INVALID_CREDENTIALS do NOT trigger isSessionExpired or wipe cookies
+    func testChangePassword401InvalidCurrentPasswordPreservesSessionAndCookies() async throws {
+        let backing = InMemoryKeychainBacking()
+        let cookieStore = HostScopedCookieStore(backing: backing)
+        let uatUrl = URL(string: "https://x-ai.click/api/auth/login")!
+        cookieStore.saveFromResponse(
+            url: uatUrl,
+            allHeaderFields: ["Set-Cookie": "sb-session=active-token; Path=/; HttpOnly; Secure"]
+        )
+        XCTAssertTrue(cookieStore.hasCookies(forBaseUrl: "https://x-ai.click"))
+
+        MockURLProtocol.handler = { req in
+            if req.url?.path == "/api/auth/change-password" {
+                return (401, ["Content-Type": "application/json"], Data(#"{"ok":false,"code":"AUTH_INVALID_CURRENT_PASSWORD"}"#.utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        let client = makeMockClient(baseUrl: "https://x-ai.click", cookieStore: cookieStore)
+        let authService = PortalAuthService(httpClient: client)
+
+        do {
+            try await authService.changePassword(
+                currentPassword: "WrongCurrent123",
+                newPassword: "NewStrongPassword123",
+                confirmPassword: "NewStrongPassword123"
+            )
+            XCTFail("Expected 401 AUTH_INVALID_CURRENT_PASSWORD")
+        } catch let err as PortalApiError {
+            XCTAssertEqual(err.statusCode, 401)
+            XCTAssertEqual(err.backendCode, "AUTH_INVALID_CURRENT_PASSWORD")
+            XCTAssertFalse(err.isSessionExpired, "401 AUTH_INVALID_CURRENT_PASSWORD must NOT mark session expired")
+            XCTAssertEqual(err.message, "Mật khẩu hiện tại không chính xác.")
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        // Session cookies MUST still exist after wrong current password on /api/auth/change-password
+        XCTAssertTrue(cookieStore.hasCookies(forBaseUrl: "https://x-ai.click"))
+
+        // 401 AUTH_INVALID_CREDENTIALS must also NOT mark isSessionExpired
+        let badCredsErr = PortalApiError.mapHttpError(
+            statusCode: 401,
+            bodyData: Data(#"{"ok":false,"code":"AUTH_INVALID_CREDENTIALS"}"#.utf8)
+        )
+        XCTAssertFalse(badCredsErr.isSessionExpired)
+        XCTAssertEqual(badCredsErr.message, "Thông tin đăng nhập không chính xác.")
+
+        // Genuine 401 UNAUTHENTICATED still marks session expired and triggers logout/cookie wipe on fetchSession
+        MockURLProtocol.handler = { _ in
+            (401, ["Content-Type": "application/json"], Data(#"{"ok":false,"code":"UNAUTHENTICATED"}"#.utf8))
+        }
+        let session = try await authService.fetchSession()
+        XCTAssertNil(session)
+        XCTAssertFalse(cookieStore.hasCookies(forBaseUrl: "https://x-ai.click"))
+    }
+
+    // 19. PublicJobs ignores unknown future public keys while recursively rejecting all 16 forbidden internal keys
+    func testPublicJobsIgnoresUnknownPublicFieldsAndRecursivelyRejectsForbiddenKeys() throws {
+        let baseItem: [String: Any] = [
+            "id": "5e25e08d-eaca-438b-b4ca-33bf5f4e7024",
+            "brief_id": "5e25e08d-eaca-438b-b4ca-33bf5f4e7024",
+            "public_slug": "test-job-5e25e08d",
+            "version": 2,
+            "published_at": "2026-12-03T05:31:48Z",
+            "updated_at": "2026-12-03T05:31:48Z",
+            "new_future_item_tag": "HOT",
+            "location": [
+                "province_code": "VINH_PHUC",
+                "province_name": "Vĩnh Phúc",
+                "industrial_park_code": "VP_BA_THIEN_1",
+                "industrial_park_name": "KCN Bá Thiện 1",
+                "geo_zone_v2": "NORTH"
+            ],
+            "general": [
+                "customer_name": "Công Ty A",
+                "job_description": "Lắp ráp linh kiện",
+                "environment_types": ["NORMAL_ROOM"],
+                "work_postures": ["SITTING"],
+                "shift_pattern": "TWO_SHIFTS",
+                "labor_types": [["labor_type_key": "TEMPORARY", "display_name": "Thời vụ", "priority_badge": 1]],
+                "future_summary": "Chấp nhận sinh viên"
+            ],
+            "candidate": [
+                "gender_requirement": "ANY",
+                "gender_label": "Nam/Nữ",
+                "education_requirement": "NONE",
+                "experience_required": false,
+                "accept_former_customer_workers": true
+            ],
+            "compensation": [
+                "base_salary_vnd": "6000000",
+                "salary_advance_available": true,
+                "weekly_salary_available": false,
+                "ppe_provided": true,
+                "tet_bonus_note": "Thưởng lễ Tết"
+            ],
+            "documents": [
+                "require_original_cccd_and_copy": true,
+                "require_certified_resume": false,
+                "require_health_certificate_within_6_months": false,
+                "require_photo_3x4": false,
+                "require_degree_or_certificate": false,
+                "require_social_insurance_book": false,
+                "require_other_documents": false
+            ]
+        ]
+
+        let validListEnvelope: [String: Any] = [
+            "schema_version": 1,
+            "future_meta": ["cache": "miss"],
+            "data": [
+                "new_banner_title": "Tuyển gấp cuối năm",
+                "items": [baseItem],
+                "pagination": ["page": 1, "page_size": 12, "total_count": 1, "total_pages": 1, "has_next": false],
+                "facets": [
+                    "total_published_count": 1,
+                    "provinces": [["province_code": "VINH_PHUC", "display_name": "Vĩnh Phúc", "job_count": 1, "region": "NORTH"]],
+                    "industrial_parks": [],
+                    "labor_types": []
+                ]
+            ]
+        ]
+
+        let parsedList = try PublicJobsContract.parseListEnvelope(validListEnvelope)
+        XCTAssertEqual(parsedList.items.count, 1)
+        XCTAssertEqual(parsedList.items.first?.baseSalaryDisplay, "6.000.000 đ")
+
+        // Every one of the 16 forbidden keys must fail even when nested inside item.general
+        for forbiddenKey in PublicJobsContract.forbiddenInternalKeys {
+            var badItem = baseItem
+            var badGeneral = (badItem["general"] as? [String: Any]) ?? [:]
+            badGeneral[forbiddenKey] = "leak"
+            badItem["general"] = badGeneral
+            let badEnvelope: [String: Any] = [
+                "schema_version": 1,
+                "data": [
+                    "items": [badItem],
+                    "pagination": ["page": 1, "page_size": 12, "total_count": 1, "total_pages": 1],
+                    "facets": ["total_published_count": 1, "provinces": [], "industrial_parks": [], "labor_types": []]
+                ]
+            ]
+            XCTAssertThrowsError(try PublicJobsContract.parseListEnvelope(badEnvelope), "Must reject nested forbidden key \(forbiddenKey)") { err in
+                XCTAssertEqual((err as? PortalApiError)?.backendCode, "PUBLIC_JOBS_FORBIDDEN_FIELD")
+            }
+        }
+
+        // Wrong schema_version must still be rejected
+        let wrongSchema: [String: Any] = ["schema_version": 99, "data": [:]]
+        XCTAssertThrowsError(try PublicJobsContract.parseListEnvelope(wrongSchema)) { err in
+            XCTAssertEqual((err as? PortalApiError)?.backendCode, "PUBLIC_JOBS_CONTRACT_INVALID")
+        }
+    }
+
+    // 20. P2 error messages, partner_code->code fallback, unblocked reversed_document_no, & monthly legacy_rows
+    func testP2ErrorMappingsPartnerCodeFallbackReversedDocAndMonthlyLegacyRows() async throws {
+        XCTAssertEqual(
+            PortalApiError.mapHttpError(statusCode: 400, bodyData: Data(#"{"code":"PARTNER_INVALID"}"#.utf8)).message,
+            "Thông tin hồ sơ đối tác chưa hợp lệ. Vui lòng kiểm tra lại."
+        )
+        XCTAssertEqual(
+            PortalApiError.mapHttpError(statusCode: 409, bodyData: Data(#"{"code":"PARTNER_CONFLICT"}"#.utf8)).message,
+            "Hồ sơ đã được cập nhật ở nơi khác. Vui lòng tải lại và thử lại."
+        )
+        XCTAssertEqual(
+            PortalApiError.mapHttpError(
+                statusCode: 503,
+                bodyData: Data(#"{"code":"MAINTENANCE_MODE","message":"Hệ thống đang nâng cấp dữ liệu tới 15:00."}"#.utf8)
+            ).message,
+            "Hệ thống đang nâng cấp dữ liệu tới 15:00."
+        )
+        XCTAssertEqual(
+            PortalApiError.mapHttpError(statusCode: 503, bodyData: Data(#"{"code":"MAINTENANCE_MODE"}"#.utf8)).message,
+            "Hệ thống đang bảo trì. Vui lòng thử lại sau."
+        )
+        XCTAssertEqual(
+            PortalApiError.mapHttpError(statusCode: 400, bodyData: Data(#"{"code":"AUTH_PASSWORD_TOO_WEAK"}"#.utf8)).message,
+            "Mật khẩu mới chưa đủ mạnh. Vui lòng chọn mật khẩu tối thiểu 8 ký tự và không dùng mật khẩu mặc định."
+        )
+        XCTAssertEqual(
+            PortalApiError.mapHttpError(statusCode: 409, bodyData: Data(#"{"code":"OPEN_SHIFT_PROJECT_MISMATCH"}"#.utf8)).message,
+            "Dự án hiện tại không khớp với ca đang mở. Hệ thống sẽ tải lại trạng thái ca."
+        )
+
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/partner/profile" {
+                let json: [String: Any] = [
+                    "ok": true,
+                    "profile": [
+                        "display_name": "Đối tác Fallback",
+                        "address": "Hà Nội",
+                        "phone": "0912345678",
+                        "code": "vnd_legacy_009",
+                        "partner_kind": "VENDOR",
+                        "version": 4
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: json))
+            }
+            if path == "/api/partner/finance/transactions" {
+                let json: [String: Any] = [
+                    "ok": true,
+                    "transactions": [
+                        "filters": ["month": NSNull()],
+                        "pagination": ["page": 1, "page_size": 25, "total_count": 1, "total_pages": 1],
+                        "items": [[
+                            "transaction_id": "tx-rev-side-2",
+                            "source_kind": "SUB_LEDGER",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
+                            "effective_date": "2026-12-10",
+                            "document_no": "RV-1002",
+                            "transaction_type": "REVERSAL",
+                            "transaction_category": "REVERSAL",
+                            "amount_minor": "250000",
+                            "balance_delta_minor": "-250000",
+                            "balance_after_minor": "0",
+                            "is_reversed": false,
+                            "reversed_document_no": "CN-1001"
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: json))
+            }
+            if path == "/api/partner/finance/monthly" {
+                let json: [String: Any] = [
+                    "ok": true,
+                    "report": [
+                        "filters": ["month": "2026-12"],
+                        "totals": [
+                            "sub_ledger_count": 0,
+                            "obligations_in_month_minor": "1200000",
+                            "paid_in_month_minor": "200000",
+                            "advanced_in_month_minor": "0",
+                            "closing_payable_minor": "1000000",
+                            "closing_advance_minor": "0"
+                        ],
+                        "rows": [],
+                        "legacy_rows": [[
+                            "balance_before_month_minor": "500000",
+                            "obligations_in_month_minor": "1200000",
+                            "paid_and_advanced_in_month_minor": "200000",
+                            "closing_balance_minor": "1500000",
+                            "closing_direction": "PAYABLE",
+                            "overdue_payable_minor": "300000",
+                            "overdue_entry_count": 1,
+                            "in_month_entry_count": 2
+                        ]]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: json))
+            }
+            return (404, [:], Data())
+        }
+
+        let partnerService = PartnerPortalService(httpClient: makeMockClient())
+        let profile = try await partnerService.fetchProfile()
+        XCTAssertEqual(profile.partnerCode, "vnd_legacy_009")
+
+        let txPage = try await partnerService.fetchFinanceTransactions()
+        let tx = try XCTUnwrap(txPage.items.first)
+        XCTAssertFalse(tx.isReversed)
+        XCTAssertEqual(tx.reversedDocumentNo, "CN-1001")
+
+        let report = try await partnerService.fetchFinanceMonthlyReport(month: "2026-12")
+        XCTAssertTrue(report.rows.isEmpty)
+        XCTAssertEqual(report.legacyRows.count, 1)
+        let lrow = try XCTUnwrap(report.legacyRows.first)
+        XCTAssertEqual(lrow.balanceBeforeMonthMinor, "500000")
+        XCTAssertEqual(lrow.obligationsInMonthMinor, "1200000")
+        XCTAssertEqual(lrow.paidAndAdvancedInMonthMinor, "200000")
+        XCTAssertEqual(lrow.closingBalanceMinor, "1500000")
+        XCTAssertEqual(lrow.closingDirection, "PAYABLE")
+        XCTAssertEqual(lrow.overduePayableMinor, "300000")
+        XCTAssertEqual(lrow.overdueEntryCount, 1)
+        XCTAssertEqual(lrow.inMonthEntryCount, 2)
+    }
+
+    // 21. First-party requests attach X-App-Version / X-App-Build / X-App-Id; external presigned R2/S3 URLs do NOT
+    func testFirstPartyRequestsAttachAppVersionHeadersAndExcludeExternalPresignedHosts() async throws {
+        MockURLProtocol.handler = { _ in
+            (200, ["Content-Type": "application/json"], Data(#"{"ok":true}"#.utf8))
+        }
+        let client = makeMockClient(baseUrl: "https://hrpartner.vn")
+        _ = try await client.getJson("/api/public/jobs")
+
+        let req = try XCTUnwrap(MockURLProtocol.capturedRequests.first)
+        XCTAssertEqual(req.headers["X-App-Version"], PortalEnvironment.appVersionHeaderValue)
+        XCTAssertEqual(req.headers["X-App-Build"], PortalEnvironment.appBuildHeaderValue)
+        XCTAssertEqual(req.headers["X-App-Id"], PortalEnvironment.appIdHeaderValue)
+
+        XCTAssertTrue(client.isFirstPartyApiUrl(URL(string: "https://hrpartner.vn/api/worker/profile")))
+        XCTAssertFalse(client.isFirstPartyApiUrl(URL(string: "https://bucket.r2.cloudflarestorage.com/upload.jpg?X-Amz-Signature=123")))
+
+        var presignedReq = URLRequest(url: URL(string: "https://bucket.r2.cloudflarestorage.com/upload.jpg?X-Amz-Signature=123")!)
+        presignedReq.httpMethod = "PUT"
+        client.applyFirstPartyHeaders(to: &presignedReq)
+        XCTAssertNil(presignedReq.value(forHTTPHeaderField: "X-App-Version"))
+        XCTAssertNil(presignedReq.value(forHTTPHeaderField: "X-App-Build"))
+        XCTAssertNil(presignedReq.value(forHTTPHeaderField: "X-App-Id"))
+    }
 }

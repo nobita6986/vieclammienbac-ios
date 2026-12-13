@@ -631,6 +631,7 @@ enum PublicJobsContract {
     }
 
     static func parseQuickApplyEnvelope(_ root: [String: Any]) throws -> QuickApplySubmitResult {
+        try rejectForbiddenKeys(in: root)
         guard (root["schema_version"] as? Int) == schemaVersion,
               let data = root["data"] as? [String: Any],
               let status = (data["status"] as? String)?.nilIfEmpty,
@@ -794,13 +795,22 @@ enum PublicJobsContract {
         return nil
     }
 
-    private static func rejectForbiddenKeys(in obj: [String: Any]) throws {
-        for key in obj.keys where forbiddenInternalKeys.contains(key) {
-            throw PortalApiError(
-                statusCode: 200,
-                backendCode: "PUBLIC_JOBS_FORBIDDEN_FIELD",
-                message: errorContractInvalid
-            )
+    private static func rejectForbiddenKeys(in value: Any) throws {
+        if let obj = value as? [String: Any] {
+            for (key, nested) in obj {
+                if forbiddenInternalKeys.contains(key) {
+                    throw PortalApiError(
+                        statusCode: 200,
+                        backendCode: "PUBLIC_JOBS_FORBIDDEN_FIELD",
+                        message: errorContractInvalid
+                    )
+                }
+                try rejectForbiddenKeys(in: nested)
+            }
+        } else if let arr = value as? [Any] {
+            for elem in arr {
+                try rejectForbiddenKeys(in: elem)
+            }
         }
     }
 }

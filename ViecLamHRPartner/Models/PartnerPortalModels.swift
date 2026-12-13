@@ -379,25 +379,62 @@ struct PartnerFinanceMonthlyRow: Equatable, Identifiable {
     }
 }
 
+struct PartnerFinanceMonthlyLegacyRow: Equatable, Identifiable {
+    let id: String
+    let balanceBeforeMonthMinor: String
+    let obligationsInMonthMinor: String
+    let paidAndAdvancedInMonthMinor: String
+    let closingBalanceMinor: String
+    let closingDirection: String
+    let overduePayableMinor: String?
+    let overdueEntryCount: Int?
+    let inMonthEntryCount: Int
+
+    init(
+        id: String,
+        balanceBeforeMonthMinor: String,
+        obligationsInMonthMinor: String,
+        paidAndAdvancedInMonthMinor: String,
+        closingBalanceMinor: String,
+        closingDirection: String,
+        overduePayableMinor: String? = nil,
+        overdueEntryCount: Int? = nil,
+        inMonthEntryCount: Int
+    ) {
+        self.id = id
+        self.balanceBeforeMonthMinor = balanceBeforeMonthMinor
+        self.obligationsInMonthMinor = obligationsInMonthMinor
+        self.paidAndAdvancedInMonthMinor = paidAndAdvancedInMonthMinor
+        self.closingBalanceMinor = closingBalanceMinor
+        self.closingDirection = closingDirection
+        self.overduePayableMinor = overduePayableMinor
+        self.overdueEntryCount = overdueEntryCount
+        self.inMonthEntryCount = inMonthEntryCount
+    }
+}
+
 struct PartnerFinanceMonthlyReport: Equatable {
     let month: String?
     let partner: PartnerFinancePartnerSummary?
     let period: PartnerFinanceResolvedPeriod?
     let totals: PartnerFinanceMonthlyTotals
     let rows: [PartnerFinanceMonthlyRow]
+    let legacyRows: [PartnerFinanceMonthlyLegacyRow]
 
     init(
         month: String?,
         partner: PartnerFinancePartnerSummary? = nil,
         period: PartnerFinanceResolvedPeriod? = nil,
         totals: PartnerFinanceMonthlyTotals,
-        rows: [PartnerFinanceMonthlyRow]
+        rows: [PartnerFinanceMonthlyRow],
+        legacyRows: [PartnerFinanceMonthlyLegacyRow] = []
     ) {
         self.month = month
         self.partner = partner
         self.period = period
         self.totals = totals
         self.rows = rows
+        self.legacyRows = legacyRows
     }
 }
 

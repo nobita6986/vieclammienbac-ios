@@ -347,6 +347,19 @@ final class PartnerPortalService {
                 month: Self.optionalCleanString(pr["month"])
             )
         }
+        let legacyRows = ((rep["legacy_rows"] as? [[String: Any]]) ?? []).enumerated().map { idx, lr in
+            PartnerFinanceMonthlyLegacyRow(
+                id: "legacy-\(idx)",
+                balanceBeforeMonthMinor: Self.minorString(lr["balance_before_month_minor"]),
+                obligationsInMonthMinor: Self.minorString(lr["obligations_in_month_minor"]),
+                paidAndAdvancedInMonthMinor: Self.minorString(lr["paid_and_advanced_in_month_minor"]),
+                closingBalanceMinor: Self.minorString(lr["closing_balance_minor"]),
+                closingDirection: (lr["closing_direction"] as? String) ?? "BALANCED",
+                overduePayableMinor: Self.optionalMinorString(lr["overdue_payable_minor"]),
+                overdueEntryCount: Self.optionalInt(lr["overdue_entry_count"]),
+                inMonthEntryCount: (lr["in_month_entry_count"] as? Int) ?? 0
+            )
+        }
         return PartnerFinanceMonthlyReport(
             month: filtersMonth,
             partner: Self.parseFinancePartnerSummary(rep["partner"]),
@@ -361,7 +374,8 @@ final class PartnerPortalService {
                 overduePayableMinor: Self.optionalMinorString(tot["overdue_payable_minor"]),
                 overdueEntryCount: Self.optionalInt(tot["overdue_entry_count"])
             ),
-            rows: rows
+            rows: rows,
+            legacyRows: legacyRows
         )
     }
 
@@ -406,7 +420,7 @@ final class PartnerPortalService {
             displayName: ((p["display_name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             address: ((p["address"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             phone: ((p["phone"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-            partnerCode: ((p["partner_code"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            partnerCode: optionalCleanString(p["partner_code"]) ?? optionalCleanString(p["code"]) ?? "",
             partnerKind: ((p["partner_kind"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             version: (p["version"] as? Int) ?? fallbackVersion
         )

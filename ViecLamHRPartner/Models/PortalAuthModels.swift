@@ -350,7 +350,7 @@ enum PortalAuthContract {
             }
             partner = PartnerAccountInfo(
                 partnerKind: kind,
-                partnerCode: ((p["partner_code"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                partnerCode: ((p["partner_code"] as? String)?.nilIfEmpty ?? (p["code"] as? String)?.nilIfEmpty ?? ""),
                 accountState: ((p["account_state"] as? String) ?? "ACTIVE").trimmingCharacters(in: .whitespacesAndNewlines),
                 mustChangePassword: (p["must_change_password"] as? Bool) ?? false
             )

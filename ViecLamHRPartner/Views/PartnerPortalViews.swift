@@ -33,7 +33,7 @@ struct PartnerProfileView: View {
                         }
                         Spacer()
                         HrpStatusBadge(
-                            text: "\(actor.role?.badgeLabel ?? "Đối tác") · \(actor.partnerAccount?.partnerCode ?? "")",
+                            text: "\(actor.role?.badgeLabel ?? "Đối tác") · \(profile?.partnerCode.nilIfEmpty ?? actor.partnerAccount?.partnerCode ?? "")",
                             containerColor: themeStore.palette.primaryLight,
                             contentColor: themeStore.palette.primaryDark
                         )
@@ -1027,8 +1027,9 @@ struct PartnerFinanceView: View {
                 financeRow("Chứng từ tham chiếu", amount: refNo, color: SemanticColors.textSecondary)
             }
 
-            if item.isReversed, let revNo = item.reversedDocumentNo?.nilIfEmpty {
-                financeRow("Chứng từ đảo", amount: revNo, color: SemanticColors.dangerText)
+            if let revNo = item.reversedDocumentNo?.nilIfEmpty {
+                let label = item.isReversed ? "Chứng từ đảo" : "Đảo chứng từ gốc"
+                financeRow(label, amount: revNo, color: SemanticColors.dangerText)
             }
 
             if item.dueDate != nil || item.dueStatus != nil {
@@ -1164,7 +1165,7 @@ struct PartnerFinanceView: View {
         .padding(14)
         .hrpCardSurface()
 
-        if rep.rows.isEmpty {
+        if rep.rows.isEmpty && rep.legacyRows.isEmpty {
             VStack(spacing: 6) {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.title3)
@@ -1180,25 +1181,54 @@ struct PartnerFinanceView: View {
             .accessibilityIdentifier("partner_finance_monthly_empty")
         } else {
             ForEach(rep.rows) { row in
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(row.projectDisplayName) (\(PartnerFinanceFormatters.contractTypeLabel(row.contractType)))")
-                    .font(.caption.weight(.bold))
-                financeRow("Đầu kỳ", amount: PartnerFinanceFormatters.formatVndMinor(row.balanceBeforeMonthMinor), color: SemanticColors.textSecondary)
-                financeRow(
-                    "Cuối kỳ (\(PartnerFinanceFormatters.directionLabel(row.closingDirection)))",
-                    amount: PartnerFinanceFormatters.formatVndMinor(row.closingBalanceMinor),
-                    color: SemanticColors.textPrimary
-                )
-                if PartnerFinanceFormatters.hasPositiveMinorAmount(row.overduePayableMinor) || (row.overdueEntryCount ?? 0) > 0 {
-                    overdueSummaryRow(
-                        minor: row.overduePayableMinor ?? "0",
-                        count: row.overdueEntryCount
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(row.projectDisplayName) (\(PartnerFinanceFormatters.contractTypeLabel(row.contractType)))")
+                        .font(.caption.weight(.bold))
+                    financeRow("Đầu kỳ", amount: PartnerFinanceFormatters.formatVndMinor(row.balanceBeforeMonthMinor), color: SemanticColors.textSecondary)
+                    financeRow(
+                        "Cuối kỳ (\(PartnerFinanceFormatters.directionLabel(row.closingDirection)))",
+                        amount: PartnerFinanceFormatters.formatVndMinor(row.closingBalanceMinor),
+                        color: SemanticColors.textPrimary
                     )
+                    if PartnerFinanceFormatters.hasPositiveMinorAmount(row.overduePayableMinor) || (row.overdueEntryCount ?? 0) > 0 {
+                        overdueSummaryRow(
+                            minor: row.overduePayableMinor ?? "0",
+                            count: row.overdueEntryCount
+                        )
+                    }
                 }
+                .padding(12)
+                .hrpCardSurface()
             }
-            .padding(12)
-            .hrpCardSurface()
-        }
+
+            if !rep.legacyRows.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HrpSectionHeading(title: "Sổ dư trước phân bổ")
+                    ForEach(rep.legacyRows) { lrow in
+                        VStack(alignment: .leading, spacing: 4) {
+                            financeRow("Đầu kỳ", amount: PartnerFinanceFormatters.formatVndMinor(lrow.balanceBeforeMonthMinor), color: SemanticColors.textSecondary)
+                            financeRow("Phát sinh trong kỳ", amount: PartnerFinanceFormatters.formatVndMinor(lrow.obligationsInMonthMinor), color: SemanticColors.textPrimary)
+                            financeRow("Đã chi trả & ứng", amount: PartnerFinanceFormatters.formatVndMinor(lrow.paidAndAdvancedInMonthMinor), color: SemanticColors.successText)
+                            financeRow(
+                                "Cuối kỳ (\(PartnerFinanceFormatters.directionLabel(lrow.closingDirection)))",
+                                amount: PartnerFinanceFormatters.formatVndMinor(lrow.closingBalanceMinor),
+                                color: themeStore.palette.primary
+                            )
+                            if PartnerFinanceFormatters.hasPositiveMinorAmount(lrow.overduePayableMinor) || (lrow.overdueEntryCount ?? 0) > 0 {
+                                overdueSummaryRow(
+                                    minor: lrow.overduePayableMinor ?? "0",
+                                    count: lrow.overdueEntryCount
+                                )
+                            }
+                        }
+                        .padding(10)
+                        .hrpMutedTile(cornerRadius: HrpDesignTokens.radiusXS)
+                    }
+                }
+                .padding(12)
+                .hrpCardSurface()
+                .accessibilityIdentifier("partner_finance_monthly_legacy_section")
+            }
         }
     }
 
