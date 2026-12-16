@@ -275,19 +275,15 @@ final class WorkerPortalService {
 
     func createComplaint(
         category: WorkerComplaintCategory,
-        title: String,
         description: String,
         entryId: String? = nil,
-        isConfidentialToPm: Bool = false,
         photos: [WorkerComplaintPhotoUpload] = [],
         idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
     ) async throws -> WorkerComplaintCreateResult {
         let parts = try WorkerComplaintContract.buildCreateMultipartParts(
             category: category,
-            title: title,
             description: description,
             entryId: entryId,
-            isConfidentialToPm: isConfidentialToPm,
             photos: photos,
             idempotencyKey: idempotencyKey
         )

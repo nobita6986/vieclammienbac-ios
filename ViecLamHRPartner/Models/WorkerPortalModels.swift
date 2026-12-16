@@ -574,7 +574,6 @@ enum WorkerComplaintCategory: String, CaseIterable, Identifiable, Equatable {
     case payrollAdvance = "PAYROLL_ADVANCE"
     case projectManager = "PROJECT_MANAGER"
     case workplaceEnvironment = "WORKPLACE_ENVIRONMENT"
-    case other = "OTHER"
 
     var id: String { rawValue }
 
@@ -584,7 +583,6 @@ enum WorkerComplaintCategory: String, CaseIterable, Identifiable, Equatable {
         case .payrollAdvance: return "Lương & Ứng lương"
         case .projectManager: return "Quản lý dự án"
         case .workplaceEnvironment: return "Môi trường làm việc"
-        case .other: return "Khác"
         }
     }
 
@@ -592,16 +590,15 @@ enum WorkerComplaintCategory: String, CaseIterable, Identifiable, Equatable {
         self == .projectManager
     }
 
-    static func resolveConfidentialToPm(category: WorkerComplaintCategory, userToggle: Bool) -> Bool {
-        category.forcesConfidentialToPm ? true : userToggle
-    }
-
     static func displayLabel(forRaw raw: String) -> String {
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if let known = WorkerComplaintCategory(rawValue: normalized) {
             return known.displayLabel
         }
-        return normalized.isEmpty ? "Khác" : normalized
+        if normalized == "OTHER" || normalized.isEmpty {
+            return "Khác"
+        }
+        return normalized
     }
 }
 
@@ -792,10 +789,8 @@ struct WorkerComplaintPhotoUpload: Equatable, Identifiable {
 }
 
 enum WorkerComplaintContract {
-    static let maxPhotos = 3
+    static let maxPhotos = 10
     static let maxPhotoBytes = 10 * 1024 * 1024
-    static let minTitleLength = 3
-    static let maxTitleLength = 200
     static let minDescriptionLength = 10
     static let maxDescriptionLength = 4000
     static let minMessageLength = 1
@@ -815,29 +810,18 @@ enum WorkerComplaintContract {
 
     static func buildCreateMultipartParts(
         category: WorkerComplaintCategory,
-        title: String,
         description: String,
         entryId: String?,
-        isConfidentialToPm: Bool,
         photos: [WorkerComplaintPhotoUpload],
         idempotencyKey: String
     ) throws -> (fields: [(name: String, value: String)], files: [MultipartFilePart]) {
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (minTitleLength...maxTitleLength).contains(trimmedTitle.count) else {
-            throw PortalApiError(
-                statusCode: 422,
-                backendCode: "WORKER_COMPLAINT_INVALID_INPUT",
-                field: "title",
-                message: "Tiêu đề khiếu nại phải từ \(minTitleLength) đến \(maxTitleLength) ký tự."
-            )
-        }
         let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (minDescriptionLength...maxDescriptionLength).contains(trimmedDescription.count) else {
             throw PortalApiError(
                 statusCode: 422,
                 backendCode: "WORKER_COMPLAINT_INVALID_INPUT",
                 field: "description",
-                message: "Nội dung chi tiết phải từ \(minDescriptionLength) đến \(maxDescriptionLength) ký tự."
+                message: "Nội dung khiếu nại phải từ \(minDescriptionLength) đến \(maxDescriptionLength) ký tự."
             )
         }
         guard PublicJobsContract.isValidIdempotencyKey(idempotencyKey) else {
@@ -883,16 +867,9 @@ enum WorkerComplaintContract {
             )
         }
 
-        let effectiveConfidential = WorkerComplaintCategory.resolveConfidentialToPm(
-            category: category,
-            userToggle: isConfidentialToPm
-        )
-
         var fields: [(name: String, value: String)] = [
             ("category", category.rawValue),
-            ("title", trimmedTitle),
             ("description", trimmedDescription),
-            ("is_confidential_to_pm", effectiveConfidential ? "true" : "false"),
             ("idempotency_key", idempotencyKey)
         ]
         if let cleanEntry = entryId?.nilIfEmpty {

@@ -137,7 +137,7 @@ struct WorkerProfileView: View {
                                 Text("Khiếu nại / Phản ánh")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(SemanticColors.textPrimary)
-                                Text("Gửi phản ánh kèm tối đa 3 ảnh, hỗ trợ bảo mật HR / BQT")
+                                Text("Gửi phản ánh kèm tối đa 10 ảnh, bảo mật khiếu nại QLDA")
                                     .font(.caption)
                                     .foregroundStyle(SemanticColors.textSecondary)
                             }

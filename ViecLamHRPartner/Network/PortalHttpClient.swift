@@ -181,7 +181,7 @@ struct PortalApiError: Error, Equatable {
         case code == "WORKER_COMPLAINT_CLOSED":
             message = "Khiếu nại này đã được đóng nên không thể gửi thêm phản hồi."
         case code == "WORKER_COMPLAINT_TOO_MANY_PHOTOS":
-            message = "Chỉ được đính kèm tối đa 3 ảnh bằng chứng cho mỗi khiếu nại."
+            message = "Chỉ được đính kèm tối đa 10 ảnh bằng chứng cho mỗi khiếu nại."
         case code == "WORKER_COMPLAINT_ENTRY_INVALID":
             message = "Đợt làm việc đã chọn không hợp lệ hoặc không thuộc hồ sơ của bạn."
         case code == "WORKER_COMPLAINT_NOT_FOUND":
@@ -746,7 +746,7 @@ enum PortalEnvironment {
     static var appBuildHeaderValue: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "24")
+        return (raw?.isEmpty == false ? raw! : "25")
     }
 
     static var appIdHeaderValue: String {

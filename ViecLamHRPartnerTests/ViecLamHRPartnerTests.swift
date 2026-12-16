@@ -2251,13 +2251,19 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertNil(presignedReq.value(forHTTPHeaderField: "X-App-Id"))
     }
 
-    // 22. Worker Complaints: forward-compat decoding, unknown enums, PM confidential auto-lock, multipart & max-3-photo validation
+    // 22. Worker Complaints: 4 active creation categories (OTHER read-only fallback), no title/is_confidential_to_pm sent, max 10 photos
     func testWorkerComplaintsForwardCompatDecodingPmLockMultipartAndValidation() async throws {
-        // 1) PM confidential auto-lock helper
-        XCTAssertTrue(WorkerComplaintCategory.resolveConfidentialToPm(category: .projectManager, userToggle: false))
-        XCTAssertTrue(WorkerComplaintCategory.resolveConfidentialToPm(category: .projectManager, userToggle: true))
-        XCTAssertFalse(WorkerComplaintCategory.resolveConfidentialToPm(category: .attendance, userToggle: false))
-        XCTAssertTrue(WorkerComplaintCategory.resolveConfidentialToPm(category: .attendance, userToggle: true))
+        // 1) Strictly 4 active creation categories (no OTHER), OTHER still displays as "Khác" for existing records
+        XCTAssertEqual(
+            WorkerComplaintCategory.allCases.map(\.rawValue),
+            ["ATTENDANCE", "PAYROLL_ADVANCE", "PROJECT_MANAGER", "WORKPLACE_ENVIRONMENT"]
+        )
+        XCTAssertFalse(WorkerComplaintCategory.allCases.map(\.rawValue).contains("OTHER"))
+        XCTAssertEqual(WorkerComplaintCategory.displayLabel(forRaw: "OTHER"), "Khác")
+        XCTAssertTrue(WorkerComplaintCategory.projectManager.forcesConfidentialToPm)
+        XCTAssertFalse(WorkerComplaintCategory.attendance.forcesConfidentialToPm)
+        XCTAssertFalse(WorkerComplaintCategory.payrollAdvance.forcesConfidentialToPm)
+        XCTAssertFalse(WorkerComplaintCategory.workplaceEnvironment.forcesConfidentialToPm)
         XCTAssertTrue(WorkerComplaintStatus.isClosed(rawStatus: "RESOLVED"))
         XCTAssertTrue(WorkerComplaintStatus.isClosed(rawStatus: "REJECTED"))
         XCTAssertFalse(WorkerComplaintStatus.isClosed(rawStatus: "OPEN"))
@@ -2401,19 +2407,32 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertTrue(detail.isHrBodOnly)
         XCTAssertFalse(detail.isClosed)
 
-        // 4) Max 3 photos validation + photo size/MIME validation + UIImage compression
+        // 4) Max 10 photos validation (10 allowed, >10 rejected) + photo size/MIME validation + UIImage compression
+        XCTAssertEqual(WorkerComplaintContract.maxPhotos, 10)
         let sampleJpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9])
-        let fourPhotos = (1...4).map {
+        let tenPhotos = (1...10).map {
+            WorkerComplaintPhotoUpload(fileName: "p\($0).jpg", mimeType: "image/jpeg", data: sampleJpeg)
+        }
+        let tenPhotoParts = try WorkerComplaintContract.buildCreateMultipartParts(
+            category: .attendance,
+            description: "Tôi đã chấm công đầy đủ nhưng bảng công chưa ghi nhận.",
+            entryId: nil,
+            photos: tenPhotos,
+            idempotencyKey: "complaint-key-12345678"
+        )
+        XCTAssertEqual(tenPhotoParts.files.count, 10)
+        XCTAssertFalse(tenPhotoParts.fields.contains(where: { $0.name == "title" }))
+        XCTAssertFalse(tenPhotoParts.fields.contains(where: { $0.name == "is_confidential_to_pm" }))
+
+        let elevenPhotos = (1...11).map {
             WorkerComplaintPhotoUpload(fileName: "p\($0).jpg", mimeType: "image/jpeg", data: sampleJpeg)
         }
         XCTAssertThrowsError(
             try WorkerComplaintContract.buildCreateMultipartParts(
                 category: .attendance,
-                title: "Thiếu công ngày 12",
                 description: "Tôi đã chấm công đầy đủ nhưng bảng công chưa ghi nhận.",
                 entryId: nil,
-                isConfidentialToPm: false,
-                photos: fourPhotos,
+                photos: elevenPhotos,
                 idempotencyKey: "complaint-key-12345678"
             )
         ) { err in
@@ -2423,11 +2442,9 @@ final class ViecLamHRPartnerTests: XCTestCase {
         let badMimePhoto = WorkerComplaintPhotoUpload(fileName: "doc.pdf", mimeType: "application/pdf", data: Data([0x25, 0x50]))
         XCTAssertThrowsError(
             try WorkerComplaintContract.buildCreateMultipartParts(
-                category: .other,
-                title: "Khiếu nại khác",
+                category: .workplaceEnvironment,
                 description: "Nội dung chi tiết tối thiểu 10 ký tự hợp lệ.",
                 entryId: nil,
-                isConfidentialToPm: false,
                 photos: [badMimePhoto],
                 idempotencyKey: "complaint-key-12345678"
             )
@@ -2486,10 +2503,8 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let createRes = try await service.createComplaint(
             category: .projectManager,
-            title: "Phản ánh điều phối ca",
             description: "Chi tiết sự việc ca đêm ngày 15/12 tại xưởng A.",
             entryId: "e-001",
-            isConfidentialToPm: false, // Must be forced to true for PROJECT_MANAGER!
             photos: [preparedUpload],
             idempotencyKey: "complaint-key-abcdef123456"
         )
@@ -2502,7 +2517,9 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertTrue((createReq.headers["Content-Type"] ?? "").hasPrefix("multipart/form-data; boundary="))
         let multipartUtf8 = String(decoding: createReq.bodyData ?? Data(), as: UTF8.self)
         XCTAssertTrue(multipartUtf8.contains("name=\"category\"\r\n\r\nPROJECT_MANAGER"))
-        XCTAssertTrue(multipartUtf8.contains("name=\"is_confidential_to_pm\"\r\n\r\ntrue"))
+        XCTAssertTrue(multipartUtf8.contains("name=\"description\"\r\n\r\nChi tiết sự việc ca đêm ngày 15/12 tại xưởng A."))
+        XCTAssertFalse(multipartUtf8.contains("name=\"title\""))
+        XCTAssertFalse(multipartUtf8.contains("name=\"is_confidential_to_pm\""))
         XCTAssertTrue(multipartUtf8.contains("name=\"entry_id\"\r\n\r\ne-001"))
         XCTAssertTrue(multipartUtf8.contains("name=\"idempotency_key\"\r\n\r\ncomplaint-key-abcdef123456"))
         XCTAssertTrue(multipartUtf8.contains("name=\"photos\"; filename=\"complaint-photo-1.jpg\""))
@@ -2527,7 +2544,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         // Error code mappings
         let errCodes: [(Int, String, String)] = [
             (409, "WORKER_COMPLAINT_CLOSED", "Khiếu nại này đã được đóng"),
-            (400, "WORKER_COMPLAINT_TOO_MANY_PHOTOS", "tối đa 3 ảnh"),
+            (400, "WORKER_COMPLAINT_TOO_MANY_PHOTOS", "tối đa 10 ảnh"),
             (422, "WORKER_COMPLAINT_ENTRY_INVALID", "Đợt làm việc đã chọn không hợp lệ"),
             (422, "WORKER_REFERRAL_SELF_FORBIDDEN", "không thể tự giới thiệu"),
             (409, "WORKER_REFERRAL_DUPLICATE_ACTIVE", "30 ngày"),
