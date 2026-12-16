@@ -180,6 +180,10 @@ struct PortalApiError: Error, Equatable {
             message = "Dữ liệu ảnh chấm công bị lỗi khi truyền tải. Vui lòng chụp lại ảnh."
         case code == "WORKER_COMPLAINT_CLOSED":
             message = "Khiếu nại này đã được đóng nên không thể gửi thêm phản hồi."
+        case code == "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED":
+            message = "Khiếu nại này hiện không thể gửi lên Ban Giám đốc (chỉ áp dụng 1 lần sau khi đã có kết quả xử lý)."
+        case code == "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT":
+            message = "Yêu cầu đã được gửi trước đó với nội dung khác. Hệ thống sẽ tải lại trạng thái mới nhất."
         case code == "WORKER_COMPLAINT_TOO_MANY_PHOTOS":
             message = "Chỉ được đính kèm tối đa 10 ảnh bằng chứng cho mỗi khiếu nại."
         case code == "WORKER_COMPLAINT_ENTRY_INVALID":
@@ -746,7 +750,7 @@ enum PortalEnvironment {
     static var appBuildHeaderValue: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "25")
+        return (raw?.isEmpty == false ? raw! : "26")
     }
 
     static var appIdHeaderValue: String {

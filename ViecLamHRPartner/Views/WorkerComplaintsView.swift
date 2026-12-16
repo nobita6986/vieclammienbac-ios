@@ -390,7 +390,15 @@ private struct WorkerComplaintCard: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
-                if item.isHrBodOnly {
+                if item.isAppealed {
+                    HrpStatusBadge(
+                        text: "Đã chuyển lên Ban Giám đốc",
+                        icon: "lock.shield.fill",
+                        containerColor: SemanticColors.dangerBg,
+                        contentColor: SemanticColors.dangerText,
+                        borderColor: SemanticColors.dangerBorder
+                    )
+                } else if item.isHrBodOnly {
                     HrpStatusBadge(
                         text: "Gửi riêng cấp trên",
                         icon: "lock.shield.fill",
@@ -398,6 +406,18 @@ private struct WorkerComplaintCard: View {
                         contentColor: SemanticColors.dangerText,
                         borderColor: SemanticColors.dangerBorder
                     )
+                }
+
+                if let handler = item.assignedHandlerName {
+                    HStack(spacing: 5) {
+                        Image(systemName: "person.fill")
+                            .font(.caption2)
+                            .foregroundStyle(themeStore.palette.primary)
+                        Text("Đang xử lý: \(handler)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SemanticColors.textPrimary)
+                            .lineLimit(1)
+                    }
                 }
 
                 if let projectName = item.projectName {
@@ -922,6 +942,7 @@ private struct WorkerComplaintDetailSheet: View {
     let onUpdated: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @EnvironmentObject private var themeStore: ThemeStore
 
     @State private var detail: WorkerComplaintDetail? = nil
@@ -938,6 +959,13 @@ private struct WorkerComplaintDetailSheet: View {
     @State private var replyError: String? = nil
     @State private var replyIdempotencyKey: String = PublicJobsContract.newIdempotencyKey()
     @State private var lastReplyDraft: String? = nil
+
+    @State private var appealComposerOpen: Bool = false
+    @State private var appealReason: String = ""
+    @State private var submittingAppeal: Bool = false
+    @State private var appealError: String? = nil
+    @State private var appealIdempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    @State private var lastAppealDraft: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -1038,7 +1066,15 @@ private struct WorkerComplaintDetailSheet: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(SemanticColors.textPrimary)
 
-                    if d.isHrBodOnly {
+                    if d.isAppealed {
+                        HrpStatusBadge(
+                            text: "Đã chuyển lên Ban Giám đốc (ẩn với QLDA)",
+                            icon: "lock.shield.fill",
+                            containerColor: SemanticColors.dangerBg,
+                            contentColor: SemanticColors.dangerText,
+                            borderColor: SemanticColors.dangerBorder
+                        )
+                    } else if d.isHrBodOnly {
                         HrpStatusBadge(
                             text: "Gửi riêng cấp trên",
                             icon: "lock.shield.fill",
@@ -1065,6 +1101,9 @@ private struct WorkerComplaintDetailSheet: View {
                 .padding(14)
                 .hrpCardSurface()
 
+                // Recipients & Assigned Handler card
+                recipientsAndHandlerCard(d)
+
                 // Resolution summary
                 if let resolution = d.resolutionSummary {
                     VStack(alignment: .leading, spacing: 6) {
@@ -1086,6 +1125,32 @@ private struct WorkerComplaintDetailSheet: View {
                         RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous)
                             .stroke(SemanticColors.successBorder, lineWidth: 0.8)
                     )
+                }
+
+                // Appeal to BoD safeguard or post-appeal final notice
+                if d.canAppeal {
+                    appealSafeguardCard(d)
+                } else if d.isClosed && d.isAppealed {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .foregroundStyle(SemanticColors.infoText)
+                            Text("Đã được Ban Điều hành xem xét và chốt kết quả · Hotline \(d.hotlinePhone)")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(SemanticColors.infoText)
+                        }
+                        if let hotlineUrl = d.hotlineTelUrl {
+                            callPillButton(title: "Gọi \(d.hotlinePhone)", url: hotlineUrl)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SemanticColors.infoBg.opacity(0.65), in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous)
+                            .stroke(SemanticColors.infoBorder, lineWidth: 0.8)
+                    )
+                    .accessibilityIdentifier("complaint_post_appeal_closed_banner")
                 }
 
                 // Authenticated photo gallery
@@ -1166,6 +1231,12 @@ private struct WorkerComplaintDetailSheet: View {
                                     Text(msg.body)
                                         .font(.subheadline)
                                         .foregroundStyle(SemanticColors.textPrimary)
+                                    if !msg.isWorkerSender,
+                                       let phone = msg.senderPhone?.nilIfEmpty,
+                                       let telUrl = WorkerComplaintContract.makeTelUrl(from: phone) {
+                                        callPillButton(title: "Gọi \(phone)", url: telUrl, compact: true)
+                                            .padding(.top, 2)
+                                    }
                                 }
                                 .padding(12)
                                 .background(
@@ -1265,6 +1336,261 @@ private struct WorkerComplaintDetailSheet: View {
         }
     }
 
+    private func recipientsAndHandlerCard(_ d: WorkerComplaintDetail) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HrpSectionHeading(title: "Nơi tiếp nhận & Người xử lý")
+
+            if d.isHrBodOnly {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lock.shield.fill")
+                        .foregroundStyle(SemanticColors.dangerText)
+                    Text("Gửi riêng Phòng Nhân sự & Ban Điều hành (QLDA không xem được)")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(SemanticColors.dangerText)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SemanticColors.dangerBg.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                contactRow(
+                    name: "Phòng Nhân sự & Ban Điều hành",
+                    role: "Hotline hỗ trợ trực tiếp",
+                    phoneDisplay: d.hotlinePhone,
+                    telUrl: d.hotlineTelUrl
+                )
+            } else {
+                ForEach(d.projectManagers) { pm in
+                    contactRow(
+                        name: pm.displayName,
+                        role: pm.roleLabel.nilIfEmpty ?? "Quản lý dự án",
+                        phoneDisplay: pm.phone,
+                        telUrl: WorkerComplaintContract.makeTelUrl(from: pm.phone)
+                    )
+                }
+
+                contactRow(
+                    name: "Phòng Nhân sự & Ban Điều hành",
+                    role: "Hotline hỗ trợ trực tiếp",
+                    phoneDisplay: d.hotlinePhone,
+                    telUrl: d.hotlineTelUrl
+                )
+            }
+
+            if let assigned = d.assignedHandler {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(themeStore.palette.primary)
+                        Text(
+                            assigned.roleLabel.nilIfEmpty.map { "Đang xử lý: \(assigned.displayName) (\($0))" }
+                                ?? "Đang xử lý: \(assigned.displayName)"
+                        )
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(SemanticColors.textPrimary)
+                    }
+                    if let phone = assigned.phone?.nilIfEmpty,
+                       let telUrl = WorkerComplaintContract.makeTelUrl(from: phone) {
+                        callPillButton(title: "Gọi \(phone)", url: telUrl, compact: true)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(themeStore.palette.primaryLight.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityIdentifier("complaint_assigned_handler_box")
+            }
+
+            if d.isClosed, let resolvedBy = d.resolvedByHandler {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(SemanticColors.successText)
+                    Text(
+                        resolvedBy.roleLabel.nilIfEmpty.map { "Người chốt kết quả: \(resolvedBy.displayName) (\($0))" }
+                            ?? "Người chốt kết quả: \(resolvedBy.displayName)"
+                    )
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hrpCardSurface()
+        .accessibilityIdentifier("complaint_recipients_card")
+    }
+
+    private func contactRow(
+        name: String,
+        role: String,
+        phoneDisplay: String?,
+        telUrl: URL?
+    ) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                if !role.isEmpty {
+                    Text(role)
+                        .font(.caption2)
+                        .foregroundStyle(SemanticColors.textSecondary)
+                }
+            }
+            Spacer(minLength: 6)
+            if let phoneDisplay = phoneDisplay?.nilIfEmpty, let telUrl {
+                callPillButton(title: "Gọi \(phoneDisplay)", url: telUrl, compact: true)
+            }
+        }
+        .padding(10)
+        .hrpMutedTile(cornerRadius: 12)
+    }
+
+    private func callPillButton(title: String, url: URL, compact: Bool = false) -> some View {
+        Button {
+            HapticsManager.lightImpact()
+            openURL(url)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "phone.fill")
+                    .font(compact ? .caption2.weight(.bold) : .caption.weight(.bold))
+                Text(title)
+                    .font(compact ? .caption2.weight(.bold).monospacedDigit() : .footnote.weight(.bold).monospacedDigit())
+                    .lineLimit(1)
+            }
+            .foregroundStyle(SemanticColors.successText)
+            .padding(.horizontal, compact ? 10 : 12)
+            .frame(minHeight: compact ? 32 : 38)
+            .background(SemanticColors.successBg, in: Capsule())
+            .overlay(Capsule().stroke(SemanticColors.successBorder, lineWidth: 0.8))
+        }
+        .buttonStyle(HrpPressableButtonStyle())
+    }
+
+    private func appealSafeguardCard(_ d: WorkerComplaintDetail) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill")
+                    .foregroundStyle(SemanticColors.warningText)
+                Text("Chưa hài lòng với kết quả?")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(SemanticColors.warningText)
+            }
+
+            Text("Nếu bạn thấy cách giải quyết chưa thỏa đáng, bạn có thể gửi trực tiếp lên Ban Giám đốc xem xét lại (ẩn hoàn toàn với QLDA).")
+                .font(.footnote)
+                .foregroundStyle(SemanticColors.textPrimary)
+
+            if !appealComposerOpen {
+                Button {
+                    HapticsManager.lightImpact()
+                    appealError = nil
+                    appealComposerOpen = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.circle.fill")
+                        Text("Chưa thỏa đáng — Gửi lên Ban Giám đốc")
+                            .font(.subheadline.weight(.bold))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .padding(.horizontal, 12)
+                    .background(SemanticColors.dangerText, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(HrpPressableButtonStyle())
+                .accessibilityIdentifier("complaint_open_appeal_button")
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Lý do bạn chưa đồng ý (tối thiểu 10 ký tự)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SemanticColors.textSecondary)
+                        Spacer()
+                        Text("\(appealReason.trimmingCharacters(in: .whitespacesAndNewlines).count)/\(WorkerComplaintContract.maxAppealReasonLength)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(SemanticColors.textMuted)
+                    }
+
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $appealReason)
+                            .disabled(submittingAppeal)
+                            .scrollContentBackground(.hidden)
+                            .font(.subheadline)
+                            .frame(minHeight: 100)
+                            .padding(8)
+                            .accessibilityIdentifier("complaint_appeal_reason_input")
+
+                        if appealReason.isEmpty {
+                            Text("Ví dụ: Công ty báo đã tính đủ công nhưng bảng lương của tôi vẫn thiếu 2 ca...")
+                                .font(.footnote)
+                                .foregroundStyle(SemanticColors.textMuted)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 16)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.9)
+                    )
+
+                    if let appealError {
+                        Text(appealError)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(SemanticColors.dangerText)
+                            .accessibilityIdentifier("complaint_appeal_error_text")
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            appealComposerOpen = false
+                            appealError = nil
+                        } label: {
+                            Text("Hủy")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SemanticColors.textPrimary)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 46)
+                                .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                                )
+                        }
+                        .disabled(submittingAppeal)
+
+                        Button {
+                            submitAppeal()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if submittingAppeal { ProgressView().tint(.white) }
+                                Text(submittingAppeal ? "Đang gửi…" : "Gửi lên Ban Giám đốc")
+                                    .font(.subheadline.weight(.bold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(SemanticColors.dangerText, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(HrpPressableButtonStyle())
+                        .disabled(submittingAppeal)
+                        .accessibilityIdentifier("complaint_appeal_submit_button")
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SemanticColors.warningBg.opacity(0.6), in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous)
+                .stroke(SemanticColors.warningBorder, lineWidth: 0.9)
+        )
+        .accessibilityIdentifier("complaint_appeal_card")
+    }
+
     private func metaRow(_ label: String, value: String) -> some View {
         HStack {
             Text(label)
@@ -1289,6 +1615,11 @@ private struct WorkerComplaintDetailSheet: View {
             replyError = nil
             lastReplyDraft = nil
             replyIdempotencyKey = PublicJobsContract.newIdempotencyKey()
+            appealComposerOpen = false
+            appealReason = ""
+            appealError = nil
+            lastAppealDraft = nil
+            appealIdempotencyKey = PublicJobsContract.newIdempotencyKey()
         }
         loading = true
         errorMessage = nil
@@ -1412,7 +1743,17 @@ private struct WorkerComplaintDetailSheet: View {
                         updatedAt: current.updatedAt,
                         resolvedAt: current.resolvedAt,
                         photos: current.photos,
-                        messages: updatedMsgs
+                        messages: updatedMsgs,
+                        hotlinePhone: current.hotlinePhone,
+                        hotlineTel: current.hotlineTel,
+                        recipientsSummary: current.recipientsSummary,
+                        projectManagers: current.projectManagers,
+                        assignedHandler: current.assignedHandler,
+                        resolvedByHandler: current.resolvedByHandler,
+                        canAppeal: current.canAppeal,
+                        appealCount: current.appealCount,
+                        appealedAt: current.appealedAt,
+                        appealReason: current.appealReason
                     )
                 }
                 HapticsManager.success()
@@ -1432,6 +1773,56 @@ private struct WorkerComplaintDetailSheet: View {
                 }
             } catch {
                 replyError = "Chưa gửi được tin nhắn lúc này."
+                HapticsManager.error()
+            }
+        }
+    }
+
+    @MainActor
+    private func submitAppeal() {
+        guard !submittingAppeal else { return }
+        appealError = nil
+
+        let trimmed = appealReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = lastAppealDraft, last != trimmed {
+            appealIdempotencyKey = PublicJobsContract.newIdempotencyKey()
+        }
+        lastAppealDraft = trimmed
+        let keyForReq = appealIdempotencyKey
+
+        submittingAppeal = true
+        Task {
+            defer { submittingAppeal = false }
+            do {
+                let res = try await workerService.appealComplaint(
+                    complaintId: complaintId,
+                    reason: trimmed,
+                    idempotencyKey: keyForReq
+                )
+                detail = res.complaint
+                appealComposerOpen = false
+                appealReason = ""
+                appealError = nil
+                lastAppealDraft = nil
+                appealIdempotencyKey = PublicJobsContract.newIdempotencyKey()
+                HapticsManager.success()
+                onUpdated()
+            } catch is CancellationError {
+                return
+            } catch let err as PortalApiError {
+                if err.isSessionExpired {
+                    dismiss()
+                    onSessionExpired()
+                    return
+                }
+                appealError = err.message
+                HapticsManager.error()
+                if err.statusCode == 409 {
+                    appealIdempotencyKey = PublicJobsContract.newIdempotencyKey()
+                    await loadDetail()
+                }
+            } catch {
+                appealError = "Chưa gửi được yêu cầu lên Ban Giám đốc. Bạn thử lại nhé."
                 HapticsManager.error()
             }
         }

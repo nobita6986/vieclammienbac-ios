@@ -283,6 +283,10 @@ struct HrpCompanyProfile: Equatable {
 }
 
 enum HrpCompanyProfileData {
+    static let bodHotlineDisplay = "0366 060 116"
+    static let bodHotlineDigits = "0366060116"
+    static let bodHotlineTel = "tel:0366060116"
+
     static let profile = HrpCompanyProfile(
         legalName: "CÔNG TY TNHH HRP VIỆT NAM",
         englishName: "HRP VIET NAM COMPANY LIMITED",
@@ -292,7 +296,7 @@ enum HrpCompanyProfileData {
         address: "Khu đất DV Tân Ngọc, Thống Nhất, Bắc Kế, Xã Bình Tuyền, Tỉnh Phú Thọ, Việt Nam",
         hotlines: [
             HrpCompanyHotline(display: "0211 2216999", digits: "02112216999", telUri: "tel:02112216999"),
-            HrpCompanyHotline(display: "0366 060 116", digits: "0366060116", telUri: "tel:0366060116")
+            HrpCompanyHotline(display: bodHotlineDisplay, digits: bodHotlineDigits, telUri: bodHotlineTel)
         ],
         email: "nhanluchrp@gmail.com",
         emailMailtoUri: "mailto:nhanluchrp@gmail.com",

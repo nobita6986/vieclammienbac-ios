@@ -676,6 +676,14 @@ struct WorkerComplaintEpisodeOption: Equatable, Identifiable {
     var id: String { entryId }
 }
 
+struct ComplaintContactPerson: Equatable, Identifiable {
+    let displayName: String
+    let roleLabel: String
+    let phone: String?
+
+    var id: String { "\(displayName)|\(roleLabel)|\(phone ?? "")" }
+}
+
 struct WorkerComplaintSummary: Equatable, Identifiable {
     let complaintId: String
     let complaintCode: String
@@ -694,11 +702,21 @@ struct WorkerComplaintSummary: Equatable, Identifiable {
     let createdAt: String
     let updatedAt: String
     let resolvedAt: String?
+    let assignedHandlerName: String?
+    let appealedAt: String?
+    let appealCount: Int
+    let canAppeal: Bool
 
     var id: String { complaintId }
 
+    var isAppealed: Bool {
+        appealedAt?.nilIfEmpty != nil || appealCount > 0
+    }
+
     var isHrBodOnly: Bool {
-        isConfidentialToPm || routingTier.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "HR_BOD_ONLY"
+        isConfidentialToPm
+            || isAppealed
+            || routingTier.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "HR_BOD_ONLY"
     }
 
     var isClosed: Bool {
@@ -731,6 +749,8 @@ struct WorkerComplaintMessage: Equatable, Identifiable {
     let messageId: String
     let senderKind: String
     let senderDisplayLabel: String
+    let senderRoleLabel: String?
+    let senderPhone: String?
     let visibility: String
     let body: String
     let createdAt: String
@@ -761,15 +781,35 @@ struct WorkerComplaintDetail: Equatable, Identifiable {
     let resolvedAt: String?
     let photos: [WorkerComplaintPhoto]
     let messages: [WorkerComplaintMessage]
+    let hotlinePhone: String
+    let hotlineTel: String
+    let recipientsSummary: String?
+    let projectManagers: [ComplaintContactPerson]
+    let assignedHandler: ComplaintContactPerson?
+    let resolvedByHandler: ComplaintContactPerson?
+    let canAppeal: Bool
+    let appealCount: Int
+    let appealedAt: String?
+    let appealReason: String?
 
     var id: String { complaintId }
 
+    var isAppealed: Bool {
+        appealedAt?.nilIfEmpty != nil || appealCount > 0
+    }
+
     var isHrBodOnly: Bool {
-        isConfidentialToPm || routingTier.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "HR_BOD_ONLY"
+        isConfidentialToPm
+            || isAppealed
+            || routingTier.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "HR_BOD_ONLY"
     }
 
     var isClosed: Bool {
         WorkerComplaintStatus.isClosed(rawStatus: status)
+    }
+
+    var hotlineTelUrl: URL? {
+        WorkerComplaintContract.makeTelUrl(from: hotlineTel) ?? URL(string: HrpCompanyProfileData.bodHotlineTel)
     }
 
     var publicMessages: [WorkerComplaintMessage] {
@@ -778,6 +818,11 @@ struct WorkerComplaintDetail: Equatable, Identifiable {
 }
 
 struct WorkerComplaintCreateResult: Equatable {
+    let idempotentReplay: Bool
+    let complaint: WorkerComplaintDetail
+}
+
+struct WorkerComplaintAppealResult: Equatable {
     let idempotentReplay: Bool
     let complaint: WorkerComplaintDetail
 }
@@ -813,7 +858,20 @@ enum WorkerComplaintContract {
     static let maxDescriptionLength = 4000
     static let minMessageLength = 1
     static let maxMessageLength = 4000
+    static let minAppealReasonLength = 10
+    static let maxAppealReasonLength = 2000
     static let allowedPhotoMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp"]
+
+    static func makeTelUrl(from rawPhone: String?) -> URL? {
+        guard let raw = rawPhone?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let stripped = raw.lowercased().hasPrefix("tel:") ? String(raw.dropFirst(4)) : raw
+        let allowed = CharacterSet(charactersIn: "+0123456789")
+        let digits = String(stripped.unicodeScalars.filter { allowed.contains($0) })
+        guard digits.count >= 6 else { return nil }
+        return URL(string: "tel:\(digits)")
+    }
 
     static func formatRoutingTierVi(_ raw: String, isConfidentialToPm: Bool = false) -> String {
         let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -920,6 +978,29 @@ enum WorkerComplaintContract {
         ]
     }
 
+    static func buildAppealPayload(reason: String, idempotencyKey: String) throws -> [String: Any] {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (minAppealReasonLength...maxAppealReasonLength).contains(trimmed.count) else {
+            throw PortalApiError(
+                statusCode: 422,
+                backendCode: "WORKER_COMPLAINT_INVALID_INPUT",
+                field: "reason",
+                message: "Lý do gửi lên Ban Giám đốc phải từ \(minAppealReasonLength) đến \(maxAppealReasonLength) ký tự."
+            )
+        }
+        guard PublicJobsContract.isValidIdempotencyKey(idempotencyKey) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "INVALID_IDEMPOTENCY_KEY",
+                message: "Mã phiên yêu cầu không hợp lệ. Vui lòng thử lại."
+            )
+        }
+        return [
+            "reason": trimmed,
+            "idempotency_key": idempotencyKey
+        ]
+    }
+
     static func parseComplaintsPage(_ json: [String: Any]) -> WorkerComplaintsPage {
         let countsObj = json["counts"] as? [String: Any]
         let counts = WorkerComplaintCounts(
@@ -951,7 +1032,11 @@ enum WorkerComplaintContract {
                 version: (obj["version"] as? Int) ?? 1,
                 createdAt: (obj["created_at"] as? String) ?? "",
                 updatedAt: (obj["updated_at"] as? String) ?? "",
-                resolvedAt: (obj["resolved_at"] as? String)?.nilIfEmpty
+                resolvedAt: (obj["resolved_at"] as? String)?.nilIfEmpty,
+                assignedHandlerName: (obj["assigned_handler_name"] as? String)?.nilIfEmpty,
+                appealedAt: (obj["appealed_at"] as? String)?.nilIfEmpty,
+                appealCount: (obj["appeal_count"] as? Int) ?? 0,
+                canAppeal: (obj["can_appeal"] as? Bool) ?? false
             )
         }
 
@@ -979,7 +1064,8 @@ enum WorkerComplaintContract {
     }
 
     static func parseComplaintDetailEnvelope(_ json: [String: Any]) throws -> WorkerComplaintDetail {
-        guard let obj = json["complaint"] as? [String: Any] else {
+        let container = (json["data"] as? [String: Any]) ?? json
+        guard let obj = container["complaint"] as? [String: Any] else {
             throw PortalApiError(
                 statusCode: 200,
                 backendCode: "CONTRACT_INVALID",
@@ -990,9 +1076,19 @@ enum WorkerComplaintContract {
     }
 
     static func parseComplaintCreateEnvelope(_ json: [String: Any]) throws -> WorkerComplaintCreateResult {
-        let complaint = try parseComplaintDetailEnvelope(json)
+        let container = (json["data"] as? [String: Any]) ?? json
+        let complaint = try parseComplaintDetailEnvelope(container)
         return WorkerComplaintCreateResult(
-            idempotentReplay: (json["idempotent_replay"] as? Bool) ?? false,
+            idempotentReplay: (container["idempotent_replay"] as? Bool) ?? false,
+            complaint: complaint
+        )
+    }
+
+    static func parseComplaintAppealEnvelope(_ json: [String: Any]) throws -> WorkerComplaintAppealResult {
+        let container = (json["data"] as? [String: Any]) ?? json
+        let complaint = try parseComplaintDetailEnvelope(container)
+        return WorkerComplaintAppealResult(
+            idempotentReplay: (container["idempotent_replay"] as? Bool) ?? false,
             complaint: complaint
         )
     }
@@ -1011,9 +1107,29 @@ enum WorkerComplaintContract {
         )
     }
 
+    static func parseContactPerson(_ obj: [String: Any]?) -> ComplaintContactPerson? {
+        guard let obj,
+              let displayName = (obj["display_name"] as? String)?.nilIfEmpty else {
+            return nil
+        }
+        return ComplaintContactPerson(
+            displayName: displayName,
+            roleLabel: (obj["role_label"] as? String)?.nilIfEmpty ?? "",
+            phone: (obj["phone"] as? String)?.nilIfEmpty
+        )
+    }
+
     static func parseComplaintDetail(_ obj: [String: Any]) -> WorkerComplaintDetail {
         let isConf = (obj["is_confidential_to_pm"] as? Bool) ?? false
-        let tier = (obj["routing_tier"] as? String)?.nilIfEmpty ?? (isConf ? "HR_BOD_ONLY" : "PROJECT_AND_HR")
+        let appealedAt = (obj["appealed_at"] as? String)?.nilIfEmpty
+        let appealCount = (obj["appeal_count"] as? Int) ?? (appealedAt != nil ? 1 : 0)
+        let tier = (obj["routing_tier"] as? String)?.nilIfEmpty
+            ?? ((isConf || appealedAt != nil) ? "HR_BOD_ONLY" : "PROJECT_AND_HR")
+        let isHrBodOnly = isConf
+            || appealedAt != nil
+            || appealCount > 0
+            || tier.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "HR_BOD_ONLY"
+
         let rawPhotos = (obj["photos"] as? [[String: Any]]) ?? []
         let photos = rawPhotos.map { p in
             WorkerComplaintPhoto(
@@ -1028,6 +1144,11 @@ enum WorkerComplaintContract {
 
         let rawMessages = (obj["messages"] as? [[String: Any]]) ?? []
         let messages = rawMessages.map { parseComplaintMessage($0) }
+
+        let rawPms = (obj["project_managers"] as? [[String: Any]]) ?? []
+        let projectManagers: [ComplaintContactPerson] = isHrBodOnly
+            ? []
+            : rawPms.compactMap { parseContactPerson($0) }
 
         return WorkerComplaintDetail(
             complaintId: (obj["complaint_id"] as? String) ?? "",
@@ -1047,7 +1168,17 @@ enum WorkerComplaintContract {
             updatedAt: (obj["updated_at"] as? String) ?? "",
             resolvedAt: (obj["resolved_at"] as? String)?.nilIfEmpty,
             photos: photos,
-            messages: messages
+            messages: messages,
+            hotlinePhone: (obj["hotline_phone"] as? String)?.nilIfEmpty ?? HrpCompanyProfileData.bodHotlineDisplay,
+            hotlineTel: (obj["hotline_tel"] as? String)?.nilIfEmpty ?? HrpCompanyProfileData.bodHotlineDigits,
+            recipientsSummary: (obj["recipients_summary"] as? String)?.nilIfEmpty,
+            projectManagers: projectManagers,
+            assignedHandler: parseContactPerson(obj["assigned_handler"] as? [String: Any]),
+            resolvedByHandler: parseContactPerson(obj["resolved_by_handler"] as? [String: Any]),
+            canAppeal: (obj["can_appeal"] as? Bool) ?? false,
+            appealCount: appealCount,
+            appealedAt: appealedAt,
+            appealReason: (obj["appeal_reason"] as? String)?.nilIfEmpty
         )
     }
 
@@ -1055,11 +1186,13 @@ enum WorkerComplaintContract {
         let senderKind = (obj["sender_kind"] as? String) ?? "STAFF"
         let defaultLabel = senderKind.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "WORKER"
             ? "Bạn"
-            : "Nhân sự / Ban Quản trị"
+            : "Nhân sự / Ban Điều hành"
         return WorkerComplaintMessage(
             messageId: (obj["message_id"] as? String) ?? "",
             senderKind: senderKind,
             senderDisplayLabel: (obj["sender_display_label"] as? String)?.nilIfEmpty ?? defaultLabel,
+            senderRoleLabel: (obj["sender_role_label"] as? String)?.nilIfEmpty,
+            senderPhone: (obj["sender_phone"] as? String)?.nilIfEmpty,
             visibility: (obj["visibility"] as? String) ?? "PUBLIC",
             body: (obj["body"] as? String) ?? "",
             createdAt: (obj["created_at"] as? String) ?? ""

@@ -326,6 +326,26 @@ final class WorkerPortalService {
         return try WorkerComplaintContract.parseComplaintMessageCreateEnvelope(json)
     }
 
+    func appealComplaint(
+        complaintId: String,
+        reason: String,
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ) async throws -> WorkerComplaintAppealResult {
+        let safeId = try sanitizePathId(complaintId, errorCode: "WORKER_COMPLAINT_NOT_FOUND")
+        let payload = try WorkerComplaintContract.buildAppealPayload(
+            reason: reason,
+            idempotencyKey: idempotencyKey
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/complaints/\(safeId)/appeal",
+            bodyJson: payload,
+            extraHeaders: ["Idempotency-Key": idempotencyKey],
+            allowEmptySuccess: false,
+            step: "worker_complaint_appeal"
+        )
+        return try WorkerComplaintContract.parseComplaintAppealEnvelope(json)
+    }
+
     func fetchComplaintPhotoData(complaintId: String, photoId: String) async throws -> Data {
         let safeComplaintId = try sanitizePathId(complaintId, errorCode: "WORKER_COMPLAINT_NOT_FOUND")
         let safePhotoId = try sanitizePathId(photoId, errorCode: "WORKER_COMPLAINT_PHOTO_INVALID")
