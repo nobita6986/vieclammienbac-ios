@@ -3,6 +3,8 @@ import SwiftUI
 struct WorkerProfileView: View {
     let actor: PortalActor
     let workerService: WorkerPortalService
+    var onOpenReferrals: () -> Void = {}
+    var onOpenComplaints: () -> Void = {}
     let onOpenChangePassword: () -> Void
     let onSessionExpired: () -> Void
     let onLogout: () -> Void
@@ -89,6 +91,70 @@ struct WorkerProfileView: View {
                     )
                     .accessibilityIdentifier("worker_voluntary_password_notice")
                 }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HrpSectionHeading(title: "Tiện ích người lao động")
+
+                    Button {
+                        HapticsManager.lightImpact()
+                        onOpenReferrals()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.2.fill")
+                                .foregroundStyle(themeStore.palette.primary)
+                                .frame(width: 34, height: 34)
+                                .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Giới thiệu bạn bè")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(SemanticColors.textPrimary)
+                                Text("Gửi số điện thoại bạn bè hoặc chia sẻ link việc làm")
+                                    .font(.caption)
+                                    .foregroundStyle(SemanticColors.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SemanticColors.textMuted)
+                        }
+                        .padding(12)
+                        .frame(minHeight: 56)
+                        .hrpMutedTile()
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_profile_referrals_button")
+
+                    Button {
+                        HapticsManager.lightImpact()
+                        onOpenComplaints()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.bubble.fill")
+                                .foregroundStyle(SemanticColors.warningText)
+                                .frame(width: 34, height: 34)
+                                .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Khiếu nại của tôi")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(SemanticColors.textPrimary)
+                                Text("Gửi phản ánh kèm ảnh chụp để công ty hỗ trợ nhanh")
+                                    .font(.caption)
+                                    .foregroundStyle(SemanticColors.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SemanticColors.textMuted)
+                        }
+                        .padding(12)
+                        .frame(minHeight: 56)
+                        .hrpMutedTile()
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_profile_complaints_button")
+                }
+                .padding(14)
+                .hrpCardSurface()
 
                 Button {
                     HapticsManager.lightImpact()

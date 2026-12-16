@@ -2250,4 +2250,765 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertNil(presignedReq.value(forHTTPHeaderField: "X-App-Build"))
         XCTAssertNil(presignedReq.value(forHTTPHeaderField: "X-App-Id"))
     }
+
+    // 22. Worker Complaints: 4 active creation categories (OTHER read-only fallback), no title/is_confidential_to_pm sent, max 10 photos
+    func testWorkerComplaintsForwardCompatDecodingPmLockMultipartAndValidation() async throws {
+        // 1) Strictly 4 active creation categories (2x2 order, no OTHER), OTHER still displays as "Khác" for existing records
+        XCTAssertEqual(
+            WorkerComplaintCategory.allCases.map(\.rawValue),
+            ["ATTENDANCE", "PAYROLL_ADVANCE", "WORKPLACE_ENVIRONMENT", "PROJECT_MANAGER"]
+        )
+        XCTAssertFalse(WorkerComplaintCategory.allCases.map(\.rawValue).contains("OTHER"))
+        XCTAssertEqual(WorkerComplaintCategory.displayLabel(forRaw: "OTHER"), "Khác")
+        for cat in WorkerComplaintCategory.allCases {
+            XCTAssertNotNil(UIImage(systemName: cat.systemImage), "Missing SF Symbol \(cat.systemImage) for \(cat.rawValue)")
+            XCTAssertFalse(cat.shortHint.isEmpty)
+        }
+        XCTAssertTrue(WorkerComplaintCategory.projectManager.forcesConfidentialToPm)
+        XCTAssertFalse(WorkerComplaintCategory.attendance.forcesConfidentialToPm)
+        XCTAssertFalse(WorkerComplaintCategory.payrollAdvance.forcesConfidentialToPm)
+        XCTAssertFalse(WorkerComplaintCategory.workplaceEnvironment.forcesConfidentialToPm)
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "OPEN"), "Mới gửi")
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "IN_PROGRESS"), "Đang xử lý")
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "RESOLVED"), "Đã xong")
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "REJECTED"), "Từ chối")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "SUBMITTED"), "Đã gửi")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "CONTACTING"), "Đã liên hệ")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "HIRED"), "Đã đi làm")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "NOT_ELIGIBLE"), "Chưa phù hợp")
+        XCTAssertTrue(WorkerComplaintStatus.isClosed(rawStatus: "RESOLVED"))
+        XCTAssertTrue(WorkerComplaintStatus.isClosed(rawStatus: "REJECTED"))
+        XCTAssertFalse(WorkerComplaintStatus.isClosed(rawStatus: "OPEN"))
+        XCTAssertFalse(WorkerComplaintStatus.isClosed(rawStatus: "IN_PROGRESS"))
+
+        // 2) Forward-compat decoding with unknown keys & unknown enum strings
+        let listJson: [String: Any] = [
+            "worker_account_id": "wa-100",
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "future_banner_flag": true,
+            "counts": [
+                "total": 2,
+                "open": 1,
+                "in_progress": 0,
+                "resolved": 1,
+                "rejected": 0,
+                "archived_future": 9
+            ],
+            "items": [
+                [
+                    "complaint_id": "c-001",
+                    "complaint_code": "KN-202612-0001",
+                    "category": "PROJECT_MANAGER",
+                    "is_confidential_to_pm": true,
+                    "routing_tier": "HR_BOD_ONLY",
+                    "title": "Phản ánh điều phối ca",
+                    "status": "OPEN",
+                    "entry_id": "e-001",
+                    "project_id": "chflex",
+                    "project_name": "Cty TNHH CH FLEX VINA",
+                    "photo_count": 2,
+                    "message_count": 1,
+                    "resolution_summary": NSNull(),
+                    "version": 1,
+                    "created_at": "2026-12-16T05:30:00.123Z",
+                    "updated_at": "2026-12-16T05:30:00.123Z",
+                    "resolved_at": NSNull(),
+                    "extra_server_priority": "HIGH"
+                ],
+                [
+                    "complaint_id": "c-002",
+                    "complaint_code": "KN-202612-0002",
+                    "category": "FUTURE_NEW_CATEGORY",
+                    "is_confidential_to_pm": false,
+                    "routing_tier": "FUTURE_TIER",
+                    "title": "Góp ý bếp ăn",
+                    "status": "FUTURE_ESCALATED",
+                    "photo_count": 0,
+                    "message_count": 0,
+                    "version": 3,
+                    "created_at": "2026-12-15T01:00:00.000Z",
+                    "updated_at": "2026-12-15T02:00:00.000Z"
+                ]
+            ],
+            "episodes": [
+                [
+                    "entry_id": "e-001",
+                    "employee_code": "HRP-001",
+                    "project_id": "chflex",
+                    "project_name": "Cty TNHH CH FLEX VINA",
+                    "first_work_date": "2026-12-01",
+                    "employment_status": "WORKING",
+                    "future_shift_group": "A"
+                ]
+            ]
+        ]
+
+        let page = WorkerComplaintContract.parseComplaintsPage(listJson)
+        XCTAssertEqual(page.workerAccountId, "wa-100")
+        XCTAssertEqual(page.counts.open, 1)
+        XCTAssertEqual(page.counts.resolved, 1)
+        XCTAssertEqual(page.items.count, 2)
+        XCTAssertTrue(page.items[0].isHrBodOnly)
+        XCTAssertEqual(page.items[0].photoCount, 2)
+        XCTAssertEqual(page.items[1].category, "FUTURE_NEW_CATEGORY")
+        XCTAssertEqual(WorkerComplaintCategory.displayLabel(forRaw: page.items[1].category), "FUTURE_NEW_CATEGORY")
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: page.items[1].status), "FUTURE_ESCALATED")
+        XCTAssertEqual(page.episodes.count, 1)
+
+        // 3) Detail decoding with unknown keys & defensive INTERNAL_ONLY filtering
+        let detailJson: [String: Any] = [
+            "complaint": [
+                "complaint_id": "c-001",
+                "complaint_code": "KN-202612-0001",
+                "category": "PROJECT_MANAGER",
+                "is_confidential_to_pm": true,
+                "routing_tier": "HR_BOD_ONLY",
+                "title": "Phản ánh điều phối ca",
+                "description": "Chi tiết sự việc ca đêm ngày 15/12 tại xưởng A.",
+                "status": "IN_PROGRESS",
+                "project_name": "Cty TNHH CH FLEX VINA",
+                "version": 2,
+                "created_at": "2026-12-16T05:30:00.123Z",
+                "updated_at": "2026-12-16T06:00:00.000Z",
+                "future_audit_tag": "x1",
+                "photos": [
+                    [
+                        "photo_id": "p-2",
+                        "sort_order": 2,
+                        "mime_type": "image/webp",
+                        "size_bytes": 54321,
+                        "url": "/api/worker/complaints/c-001/photos/p-2",
+                        "created_at": "2026-12-16T05:30:00.123Z"
+                    ],
+                    [
+                        "photo_id": "p-1",
+                        "sort_order": 1,
+                        "mime_type": "image/jpeg",
+                        "size_bytes": 12345,
+                        "url": "/api/worker/complaints/c-001/photos/p-1",
+                        "created_at": "2026-12-16T05:30:00.123Z",
+                        "extra_thumb": "ignored"
+                    ]
+                ],
+                "messages": [
+                    [
+                        "message_id": "m-1",
+                        "sender_kind": "STAFF",
+                        "sender_display_label": "Nhân sự / Ban Quản trị",
+                        "visibility": "PUBLIC",
+                        "body": "Chúng tôi đã tiếp nhận.",
+                        "created_at": "2026-12-16T05:45:00.000Z",
+                        "extra_meta": 123
+                    ],
+                    [
+                        "message_id": "m-internal-leaked",
+                        "sender_kind": "STAFF",
+                        "sender_display_label": "Internal",
+                        "visibility": "INTERNAL_ONLY",
+                        "body": "Should never show",
+                        "created_at": "2026-12-16T05:46:00.000Z"
+                    ]
+                ]
+            ]
+        ]
+        let detail = try WorkerComplaintContract.parseComplaintDetailEnvelope(detailJson)
+        XCTAssertEqual(detail.photos.map(\.photoId), ["p-1", "p-2"])
+        XCTAssertEqual(detail.publicMessages.map(\.messageId), ["m-1"])
+        XCTAssertTrue(detail.isHrBodOnly)
+        XCTAssertFalse(detail.isClosed)
+
+        // 4) Max 10 photos validation (10 allowed, >10 rejected) + photo size/MIME validation + UIImage compression
+        XCTAssertEqual(WorkerComplaintContract.maxPhotos, 10)
+        let sampleJpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9])
+        let tenPhotos = (1...10).map {
+            WorkerComplaintPhotoUpload(fileName: "p\($0).jpg", mimeType: "image/jpeg", data: sampleJpeg)
+        }
+        let tenPhotoParts = try WorkerComplaintContract.buildCreateMultipartParts(
+            category: .attendance,
+            description: "Tôi đã chấm công đầy đủ nhưng bảng công chưa ghi nhận.",
+            entryId: nil,
+            photos: tenPhotos,
+            idempotencyKey: "complaint-key-12345678"
+        )
+        XCTAssertEqual(tenPhotoParts.files.count, 10)
+        XCTAssertFalse(tenPhotoParts.fields.contains(where: { $0.name == "title" }))
+        XCTAssertFalse(tenPhotoParts.fields.contains(where: { $0.name == "is_confidential_to_pm" }))
+
+        let elevenPhotos = (1...11).map {
+            WorkerComplaintPhotoUpload(fileName: "p\($0).jpg", mimeType: "image/jpeg", data: sampleJpeg)
+        }
+        XCTAssertThrowsError(
+            try WorkerComplaintContract.buildCreateMultipartParts(
+                category: .attendance,
+                description: "Tôi đã chấm công đầy đủ nhưng bảng công chưa ghi nhận.",
+                entryId: nil,
+                photos: elevenPhotos,
+                idempotencyKey: "complaint-key-12345678"
+            )
+        ) { err in
+            XCTAssertEqual((err as? PortalApiError)?.backendCode, "WORKER_COMPLAINT_TOO_MANY_PHOTOS")
+        }
+
+        let badMimePhoto = WorkerComplaintPhotoUpload(fileName: "doc.pdf", mimeType: "application/pdf", data: Data([0x25, 0x50]))
+        XCTAssertThrowsError(
+            try WorkerComplaintContract.buildCreateMultipartParts(
+                category: .workplaceEnvironment,
+                description: "Nội dung chi tiết tối thiểu 10 ký tự hợp lệ.",
+                entryId: nil,
+                photos: [badMimePhoto],
+                idempotencyKey: "complaint-key-12345678"
+            )
+        ) { err in
+            XCTAssertEqual((err as? PortalApiError)?.backendCode, "WORKER_COMPLAINT_PHOTO_INVALID")
+        }
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 2200, height: 1400))
+        let largeImg = renderer.image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 2200, height: 1400))
+        }
+        let preparedUpload = try WorkerPortalService.prepareComplaintPhotoUpload(from: largeImg, index: 1)
+        XCTAssertEqual(preparedUpload.mimeType, "image/jpeg")
+        XCTAssertLessThanOrEqual(preparedUpload.data.count, WorkerComplaintContract.maxPhotoBytes)
+        XCTAssertTrue(AttendancePhotoPreparer.isStrictBackendSafeJpeg(preparedUpload.data))
+
+        // 5) Multipart upload wire check (PM category forces is_confidential_to_pm=true + sends Idempotency-Key & Origin)
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/complaints" && req.httpMethod == "POST" {
+                let resp: [String: Any] = [
+                    "idempotent_replay": false,
+                    "complaint": detailJson["complaint"] as! [String: Any]
+                ]
+                return (201, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: resp))
+            }
+            if path == "/api/worker/complaints/c-001/messages" && req.httpMethod == "POST" {
+                let resp: [String: Any] = [
+                    "idempotent_replay": false,
+                    "message": [
+                        "message_id": "m-worker-2",
+                        "sender_kind": "WORKER",
+                        "sender_display_label": "Bạn",
+                        "visibility": "PUBLIC",
+                        "body": "Bổ sung thông tin ca làm.",
+                        "created_at": "2026-12-16T06:10:00.000Z"
+                    ]
+                ]
+                return (201, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: resp))
+            }
+            if path == "/api/worker/complaints/c-001/photos/p-1" && req.httpMethod == "GET" {
+                return (200, ["Content-Type": "image/jpeg"], sampleJpeg)
+            }
+            return (404, [:], Data())
+        }
+
+        let cookieStore = HostScopedCookieStore(backing: InMemoryKeychainBacking())
+        cookieStore.saveFromResponse(
+            url: URL(string: "https://hrpartner.vn/api/auth/login")!,
+            allHeaderFields: ["Set-Cookie": "sb-session=worker-cookie; Path=/; HttpOnly; Secure"]
+        )
+        let service = WorkerPortalService(
+            httpClient: makeMockClient(baseUrl: "https://hrpartner.vn", cookieStore: cookieStore)
+        )
+
+        let createRes = try await service.createComplaint(
+            category: .projectManager,
+            description: "Chi tiết sự việc ca đêm ngày 15/12 tại xưởng A.",
+            entryId: "e-001",
+            photos: [preparedUpload],
+            idempotencyKey: "complaint-key-abcdef123456"
+        )
+        XCTAssertFalse(createRes.idempotentReplay)
+        XCTAssertEqual(createRes.complaint.complaintCode, "KN-202612-0001")
+
+        let createReq = try XCTUnwrap(MockURLProtocol.capturedRequests.first)
+        XCTAssertEqual(createReq.headers["Idempotency-Key"], "complaint-key-abcdef123456")
+        XCTAssertEqual(createReq.headers["Origin"], "https://hrpartner.vn")
+        XCTAssertTrue((createReq.headers["Content-Type"] ?? "").hasPrefix("multipart/form-data; boundary="))
+        let multipartUtf8 = String(decoding: createReq.bodyData ?? Data(), as: UTF8.self)
+        XCTAssertTrue(multipartUtf8.contains("name=\"category\"\r\n\r\nPROJECT_MANAGER"))
+        XCTAssertTrue(multipartUtf8.contains("name=\"description\"\r\n\r\nChi tiết sự việc ca đêm ngày 15/12 tại xưởng A."))
+        XCTAssertFalse(multipartUtf8.contains("name=\"title\""))
+        XCTAssertFalse(multipartUtf8.contains("name=\"is_confidential_to_pm\""))
+        XCTAssertTrue(multipartUtf8.contains("name=\"entry_id\"\r\n\r\ne-001"))
+        XCTAssertTrue(multipartUtf8.contains("name=\"idempotency_key\"\r\n\r\ncomplaint-key-abcdef123456"))
+        XCTAssertTrue(multipartUtf8.contains("name=\"photos\"; filename=\"complaint-photo-1.jpg\""))
+
+        let msgRes = try await service.postComplaintMessage(
+            complaintId: "c-001",
+            body: "Bổ sung thông tin ca làm.",
+            idempotencyKey: "msg-key-abcdef123456"
+        )
+        XCTAssertEqual(msgRes.message.messageId, "m-worker-2")
+        XCTAssertTrue(msgRes.message.isWorkerSender)
+
+        let photoBytes = try await service.fetchComplaintPhotoData(complaintId: "c-001", photoId: "p-1")
+        XCTAssertEqual(photoBytes, sampleJpeg)
+        let photoReq = try XCTUnwrap(MockURLProtocol.capturedRequests.last)
+        XCTAssertTrue((photoReq.headers["Cookie"] ?? "").contains("sb-session=worker-cookie"))
+        XCTAssertEqual(photoReq.headers["X-App-Version"], PortalEnvironment.appVersionHeaderValue)
+    }
+
+    // 23. Worker Referrals: forward-compat decoding, error mappings, share URL & Quick Apply ref_code
+    func testWorkerReferralsContractQuickApplyRefCodeAndErrorMappings() async throws {
+        // Error code mappings
+        let errCodes: [(Int, String, String)] = [
+            (409, "WORKER_COMPLAINT_CLOSED", "Khiếu nại này đã được đóng"),
+            (400, "WORKER_COMPLAINT_TOO_MANY_PHOTOS", "tối đa 10 ảnh"),
+            (422, "WORKER_COMPLAINT_ENTRY_INVALID", "Đợt làm việc đã chọn không hợp lệ"),
+            (422, "WORKER_REFERRAL_SELF_FORBIDDEN", "không thể tự giới thiệu"),
+            (409, "WORKER_REFERRAL_DUPLICATE_ACTIVE", "30 ngày"),
+            (422, "WORKER_REFERRAL_INVALID_INPUT", "chưa hợp lệ"),
+            (413, "HTTP_413", "Ảnh tải lên vượt quá dung lượng cho phép")
+        ]
+        for (status, code, expectedSubstring) in errCodes {
+            let mapped = PortalApiError.mapHttpError(statusCode: status, bodyData: Data("{\"code\":\"\(code)\"}".utf8))
+            XCTAssertEqual(mapped.backendCode, code)
+            XCTAssertTrue(mapped.message.contains(expectedSubstring), "Unexpected message for \(code): \(mapped.message)")
+        }
+
+        // Canonical referral code regex & share URL builder
+        XCTAssertTrue(WorkerReferralContract.isValidReferralCode("GT-7K9M2P4Q"))
+        XCTAssertFalse(WorkerReferralContract.isValidReferralCode("GT-0O1ILUAB"))
+        let shareUrl = WorkerReferralContract.buildJobShareUrl(
+            baseUrl: "https://hrpartner.vn/",
+            publicSlug: "tuyen-cong-nhan-chflex",
+            referralCode: "gt-7k9m2p4q"
+        )
+        XCTAssertEqual(shareUrl?.absoluteString, "https://hrpartner.vn/viec-lam/tuyen-cong-nhan-chflex?ref=GT-7K9M2P4Q")
+
+        // Referrals GET & POST with unknown future fields & unknown progress_status enum
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/referrals" && req.httpMethod == "GET" {
+                let json: [String: Any] = [
+                    "worker_account_id": "wa-ref-1",
+                    "referral_code": "GT-7K9M2P4Q",
+                    "share_base_url": "https://hrpartner.vn",
+                    "counts": [
+                        "total": 2,
+                        "submitted": 1,
+                        "contacting": 0,
+                        "hired": 1,
+                        "not_eligible": 0,
+                        "bonus_tier_future": 5
+                    ],
+                    "total": 2,
+                    "limit": 30,
+                    "offset": 0,
+                    "items": [
+                        [
+                            "referral_id": "r-1",
+                            "source_mode": "DIRECT_FORM",
+                            "candidate_name": "Trần Văn B",
+                            "candidate_phone_masked": "09****1234",
+                            "brief_id": "b-1",
+                            "job_title": "Công nhân lắp ráp",
+                            "project_id": "chflex",
+                            "project_name": "CH FLEX VINA",
+                            "progress_status": "HIRED",
+                            "note": "Đi làm ngay",
+                            "created_at": "2026-12-16T05:30:00.000Z",
+                            "updated_at": "2026-12-16T06:00:00.000Z",
+                            "future_reward_flag": false
+                        ],
+                        [
+                            "referral_id": "r-2",
+                            "source_mode": "FUTURE_QR",
+                            "candidate_name": "Lê Thị C",
+                            "candidate_phone_masked": "03****8888",
+                            "progress_status": "INTERVIEW_SCHEDULED_V2",
+                            "created_at": "2026-12-16T05:00:00.000Z",
+                            "updated_at": "2026-12-16T05:00:00.000Z"
+                        ]
+                    ],
+                    "active_jobs": [
+                        [
+                            "brief_id": "b-1",
+                            "public_slug": "tuyen-cong-nhan-chflex",
+                            "job_title": "Công nhân lắp ráp",
+                            "project_id": "chflex",
+                            "project_name": "CH FLEX VINA",
+                            "extra_badge": "HOT"
+                        ]
+                    ]
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: json))
+            }
+            if path == "/api/worker/referrals" && req.httpMethod == "POST" {
+                let json: [String: Any] = [
+                    "idempotent_replay": false,
+                    "referral": [
+                        "referral_id": "r-3",
+                        "source_mode": "DIRECT_FORM",
+                        "candidate_name": "Nguyễn Văn D",
+                        "candidate_phone_masked": "09****5678",
+                        "brief_id": "b-1",
+                        "job_title": "Công nhân lắp ráp",
+                        "project_id": "chflex",
+                        "project_name": "CH FLEX VINA",
+                        "progress_status": "SUBMITTED",
+                        "note": "Kinh nghiệm 2 năm",
+                        "created_at": "2026-12-16T07:00:00.000Z",
+                        "updated_at": "2026-12-16T07:00:00.000Z"
+                    ]
+                ]
+                return (201, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: json))
+            }
+            if path == "/api/public/jobs/tuyen-cong-nhan-chflex/apply" && req.httpMethod == "POST" {
+                let ok: [String: Any] = [
+                    "schema_version": 1,
+                    "data": [
+                        "status": "ACCEPTED",
+                        "application_id": "33333333-3333-4333-8333-333333333333",
+                        "submitted_at": "2026-12-16T07:05:00.000Z",
+                        "idempotent_replay": false
+                    ]
+                ]
+                return (201, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: ok))
+            }
+            return (404, [:], Data())
+        }
+
+        let client = makeMockClient(baseUrl: "https://hrpartner.vn")
+        let workerService = WorkerPortalService(httpClient: client)
+        let refPage = try await workerService.fetchReferrals(limit: 30, offset: 0)
+        XCTAssertEqual(refPage.referralCode, "GT-7K9M2P4Q")
+        XCTAssertEqual(refPage.counts.hired, 1)
+        XCTAssertEqual(refPage.items.count, 2)
+        XCTAssertEqual(refPage.items[0].candidatePhoneMasked, "09****1234")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: refPage.items[1].progressStatus), "INTERVIEW_SCHEDULED_V2")
+        XCTAssertEqual(refPage.activeJobs.count, 1)
+
+        let created = try await workerService.createReferral(
+            candidateName: "  Nguyễn   Văn D ",
+            candidatePhone: "+84 912-345.678",
+            briefId: "b-1",
+            note: "Kinh nghiệm 2 năm",
+            idempotencyKey: "ref-key-abcdef123456"
+        )
+        XCTAssertEqual(created.referral.referralId, "r-3")
+        let refPostReq = try XCTUnwrap(MockURLProtocol.capturedRequests.last)
+        XCTAssertEqual(refPostReq.headers["Idempotency-Key"], "ref-key-abcdef123456")
+        let refPostBody = try XCTUnwrap(refPostReq.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(refPostBody["candidate_name"] as? String, "Nguyễn Văn D")
+        XCTAssertEqual(refPostBody["candidate_phone"] as? String, "0912345678")
+        XCTAssertEqual(refPostBody["brief_id"] as? String, "b-1")
+
+        // Quick Apply ref_code encoding (omitted when nil, included when non-empty; 4-key response intact)
+        let payloadNoRef = try PublicJobsContract.buildQuickApplyPayload(
+            applicantName: "Phạm Văn E",
+            applicantPhone: "0988111222",
+            idempotencyKey: "apply-no-ref-123456"
+        )
+        XCTAssertNil(payloadNoRef["ref_code"])
+
+        let publicJobsService = PublicJobsService(httpClient: client)
+        let applyRes = try await publicJobsService.submitQuickApply(
+            slug: "tuyen-cong-nhan-chflex",
+            applicantName: "Phạm Văn E",
+            applicantPhone: "0988111222",
+            idempotencyKey: "apply-with-ref-123456",
+            refCode: "gt-7k9m2p4q"
+        )
+        XCTAssertEqual(applyRes.status, "ACCEPTED")
+        XCTAssertEqual(applyRes.applicationId, "33333333-3333-4333-8333-333333333333")
+        let applyReq = try XCTUnwrap(MockURLProtocol.capturedRequests.last)
+        let applyBody = try XCTUnwrap(applyReq.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(applyBody["ref_code"] as? String, "GT-7K9M2P4Q")
+
+        let workerApplyPayload = try PublicJobsContract.buildWorkerProfileApplyPayload(
+            supplementalPhone: nil,
+            idempotencyKey: "apply-worker-ref-123456",
+            refCode: "GT-7K9M2P4Q"
+        )
+        XCTAssertEqual(workerApplyPayload["ref_code"] as? String, "GT-7K9M2P4Q")
+    }
+
+    // 24. Universal Links & Deep Link routing for /worker/complaints/{id}, /worker/referrals, and /viec-lam/{slug}?ref=GT-...
+    func testComplaintsReferralsAndJobReferralUniversalLinkRouting() {
+        let worker = PortalActor(
+            appUserId: "w-dl-1",
+            displayName: "NLĐ Test",
+            workerAccount: WorkerAccountInfo(
+                cccdMasked: "********1234",
+                cccdLast4: "1234",
+                accountState: "ACTIVE",
+                mustChangePassword: false,
+                verifiedEpisodeCount: 1
+            )
+        )
+        let vendor = PortalActor(
+            appUserId: "v-dl-1",
+            displayName: "Vendor Test",
+            partnerAccount: PartnerAccountInfo(
+                partnerKind: "VENDOR",
+                partnerCode: "vnd01",
+                accountState: "ACTIVE",
+                mustChangePassword: false
+            )
+        )
+
+        // Bottom bar stays compact (<= 5 tabs) while worker can still access Complaints & Referrals
+        XCTAssertLessThanOrEqual(PortalRouteGuard.tabsForRole(worker).count, 5)
+        XCTAssertTrue(PortalRouteGuard.isTabAccessible(.workerComplaints, for: worker))
+        XCTAssertTrue(PortalRouteGuard.isTabAccessible(.workerReferrals, for: worker))
+        XCTAssertFalse(PortalRouteGuard.isTabAccessible(.workerComplaints, for: vendor))
+        XCTAssertFalse(PortalRouteGuard.isTabAccessible(.workerReferrals, for: nil))
+
+        // /worker/complaints and /worker/complaints/{id}
+        let complaintUrl = URL(string: "https://hrpartner.vn/worker/complaints/11111111-2222-4333-8444-555555555555")!
+        let extractedComplaint = PortalRouteGuard.extractDeepLinkPath(from: complaintUrl, allowedHost: "hrpartner.vn")
+        XCTAssertEqual(extractedComplaint, "/worker/complaints/11111111-2222-4333-8444-555555555555")
+        XCTAssertEqual(
+            PortalRouteGuard.resolveDeepLink(extractedComplaint, actor: worker),
+            .openTab(.workerComplaints)
+        )
+        XCTAssertEqual(
+            PortalRouteGuard.parseDeepLinkExtras(extractedComplaint).complaintId,
+            "11111111-2222-4333-8444-555555555555"
+        )
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink(extractedComplaint, actor: nil) {
+            XCTAssertEqual(fallback, .login)
+        } else {
+            XCTFail("Guest must be sent to login on /worker/complaints/{id}")
+        }
+        let deferredComplaint = PortalRouteGuard.normalizedDeferredDeepLink(extractedComplaint, actor: nil)
+        XCTAssertEqual(deferredComplaint, extractedComplaint)
+        let postLoginNav = PortalRouteGuard.resolvePostLoginNavigation(actor: worker, pendingDeepLink: deferredComplaint)
+        XCTAssertEqual(postLoginNav.tab, .workerComplaints)
+        XCTAssertNil(postLoginNav.warningMessage)
+
+        // /worker/referrals
+        let referralUrl = URL(string: "https://x-ai.click/worker/referrals")!
+        let extractedRef = PortalRouteGuard.extractDeepLinkPath(from: referralUrl, allowedHost: "x-ai.click")
+        XCTAssertEqual(extractedRef, "/worker/referrals")
+        XCTAssertEqual(
+            PortalRouteGuard.resolveDeepLink(extractedRef, actor: worker),
+            .openTab(.workerReferrals)
+        )
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink(extractedRef, actor: vendor) {
+            XCTAssertEqual(fallback, .partnerRecruitment)
+        } else {
+            XCTFail("Vendor must be denied /worker/referrals")
+        }
+
+        // /viec-lam/{slug}?ref=GT-...
+        let jobRefUrl = URL(string: "https://hrpartner.vn/viec-lam/tuyen-cong-nhan-chflex?ref=gt-7k9m2p4q&utm=zalo")!
+        let extractedJobRef = PortalRouteGuard.extractDeepLinkPath(from: jobRefUrl, allowedHost: "hrpartner.vn")
+        XCTAssertEqual(extractedJobRef, "/viec-lam/tuyen-cong-nhan-chflex?ref=gt-7k9m2p4q&utm=zalo")
+        XCTAssertEqual(
+            PortalRouteGuard.resolveDeepLink(extractedJobRef, actor: nil),
+            .openTab(.jobs)
+        )
+        let extras = PortalRouteGuard.parseDeepLinkExtras(extractedJobRef)
+        XCTAssertEqual(extras.jobSlug, "tuyen-cong-nhan-chflex")
+        XCTAssertEqual(extras.referralCode, "GT-7K9M2P4Q")
+        XCTAssertNil(extras.complaintId)
+
+        // Custom scheme vlmb:// with ?ref=
+        let customJobRef = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "vlmb://viec-lam/cong-ty-a?ref=GT-ABCDEF23")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(customJobRef, "/viec-lam/cong-ty-a?ref=GT-ABCDEF23")
+        XCTAssertEqual(PortalRouteGuard.parseDeepLinkExtras(customJobRef).referralCode, "GT-ABCDEF23")
+
+        // Reject hostile ref query values gracefully
+        XCTAssertNil(PortalRouteGuard.parseDeepLinkExtras("/viec-lam/cong-ty-a?ref=%3Cscript%3E").referralCode)
+
+        // Verify newly used SF Symbols exist on iOS 16+
+        for symbol in ["exclamationmark.bubble", "exclamationmark.bubble.fill", "person.2", "person.2.fill", "lock.shield.fill", "photo.on.rectangle.angled", "paperplane.fill", "doc.on.doc", "square.and.arrow.up", "checkmark.seal.fill", "phone.fill", "arrow.up.circle.fill"] {
+            XCTAssertNotNil(UIImage(systemName: symbol), "Missing SF Symbol \(symbol)")
+        }
+    }
+
+    // 25. Worker Complaints V2 Governance: official BoD hotline 0366 060 116, recipients/handler/phone decoding & BoD appeal
+    func testWorkerComplaintsV2TransparencyHotlineAndBodAppeal() async throws {
+        // 1) Official hotlines & fallback constants
+        XCTAssertEqual(HrpCompanyProfileData.bodHotlineDisplay, "0366 060 116")
+        XCTAssertEqual(HrpCompanyProfileData.bodHotlineTel, "tel:0366060116")
+        let hotlines = HrpCompanyProfileData.profile.hotlines
+        XCTAssertTrue(hotlines.contains(where: { $0.digits == "02112216999" && $0.telUri == "tel:02112216999" }))
+        XCTAssertTrue(hotlines.contains(where: { $0.display == "0366 060 116" && $0.digits == "0366060116" && $0.telUri == "tel:0366060116" }))
+        XCTAssertFalse(hotlines.contains(where: { $0.digits.contains("0964984866") }))
+        XCTAssertEqual(WorkerComplaintContract.makeTelUrl(from: "0366 060 116")?.absoluteString, "tel:0366060116")
+        XCTAssertEqual(WorkerComplaintContract.makeTelUrl(from: "tel:0912-345.678")?.absoluteString, "tel:0912345678")
+
+        // 2) List & Detail V2 decoding (PROJECT_AND_HR with PM phones, assigned_handler, sender_phone, can_appeal)
+        let v2ListJson: [String: Any] = [
+            "worker_account_id": "wa-v2",
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "counts": ["total": 1, "open": 0, "in_progress": 0, "resolved": 1, "rejected": 0],
+            "items": [[
+                "complaint_id": "c-v2-1",
+                "complaint_code": "KN-202612-0010",
+                "category": "ATTENDANCE",
+                "is_confidential_to_pm": false,
+                "routing_tier": "PROJECT_AND_HR",
+                "title": "Nguyễn Văn A - Khiếu nại Chấm công",
+                "status": "RESOLVED",
+                "project_name": "CH FLEX VINA",
+                "photo_count": 1,
+                "message_count": 2,
+                "version": 3,
+                "created_at": "2026-12-16T05:00:00.000Z",
+                "updated_at": "2026-12-16T08:00:00.000Z",
+                "resolved_at": "2026-12-16T08:00:00.000Z",
+                "assigned_handler_name": "Nguyễn Văn B",
+                "appealed_at": NSNull(),
+                "appeal_count": 0,
+                "can_appeal": true
+            ]],
+            "episodes": []
+        ]
+        let listPage = WorkerComplaintContract.parseComplaintsPage(v2ListJson)
+        let listItem = try XCTUnwrap(listPage.items.first)
+        XCTAssertEqual(listItem.assignedHandlerName, "Nguyễn Văn B")
+        XCTAssertNil(listItem.appealedAt)
+        XCTAssertEqual(listItem.appealCount, 0)
+        XCTAssertTrue(listItem.canAppeal)
+        XCTAssertFalse(listItem.isAppealed)
+
+        let v2DetailJson: [String: Any] = [
+            "complaint": [
+                "complaint_id": "c-v2-1",
+                "complaint_code": "KN-202612-0010",
+                "category": "ATTENDANCE",
+                "is_confidential_to_pm": false,
+                "routing_tier": "PROJECT_AND_HR",
+                "title": "Nguyễn Văn A - Khiếu nại Chấm công",
+                "description": "Thiếu 1 ca đêm ngày 14/12 dù đã chấm công đủ.",
+                "status": "RESOLVED",
+                "project_name": "CH FLEX VINA",
+                "resolution_summary": "Đã rà soát máy chấm công.",
+                "version": 3,
+                "created_at": "2026-12-16T05:00:00.000Z",
+                "updated_at": "2026-12-16T08:00:00.000Z",
+                "resolved_at": "2026-12-16T08:00:00.000Z",
+                "hotline_phone": "0366 060 116",
+                "hotline_tel": "0366060116",
+                "recipients_summary": "Quản lý dự án & Phòng Nhân sự / Ban Điều hành",
+                "project_managers": [[
+                    "display_name": "Nguyễn Văn B",
+                    "role_label": "Quản lý dự án",
+                    "phone": "0912345678"
+                ]],
+                "assigned_handler": [
+                    "display_name": "Nguyễn Văn B",
+                    "role_label": "Quản lý dự án",
+                    "phone": "0912345678"
+                ],
+                "resolved_by_handler": [
+                    "display_name": "Nguyễn Văn B",
+                    "role_label": "Quản lý dự án",
+                    "phone": "0912345678"
+                ],
+                "can_appeal": true,
+                "appeal_count": 0,
+                "appealed_at": NSNull(),
+                "appeal_reason": NSNull(),
+                "photos": [],
+                "messages": [[
+                    "message_id": "m-staff-1",
+                    "sender_kind": "STAFF",
+                    "sender_display_label": "Nguyễn Văn B · Quản lý dự án",
+                    "sender_role_label": "Quản lý dự án",
+                    "sender_phone": "0912345678",
+                    "visibility": "PUBLIC",
+                    "body": "Anh đã kiểm tra bảng công cho em rồi nhé.",
+                    "created_at": "2026-12-16T07:00:00.000Z"
+                ]]
+            ]
+        ]
+        let parsedDetail = try WorkerComplaintContract.parseComplaintDetailEnvelope(v2DetailJson)
+        XCTAssertEqual(parsedDetail.hotlinePhone, "0366 060 116")
+        XCTAssertEqual(parsedDetail.hotlineTelUrl?.absoluteString, "tel:0366060116")
+        XCTAssertEqual(parsedDetail.projectManagers.count, 1)
+        XCTAssertEqual(parsedDetail.projectManagers.first?.displayName, "Nguyễn Văn B")
+        XCTAssertEqual(parsedDetail.projectManagers.first?.phone, "0912345678")
+        XCTAssertEqual(parsedDetail.assignedHandler?.displayName, "Nguyễn Văn B")
+        XCTAssertEqual(parsedDetail.resolvedByHandler?.displayName, "Nguyễn Văn B")
+        XCTAssertTrue(parsedDetail.canAppeal)
+        XCTAssertEqual(parsedDetail.messages.first?.senderRoleLabel, "Quản lý dự án")
+        XCTAssertEqual(parsedDetail.messages.first?.senderPhone, "0912345678")
+
+        // 3) Appeal validation (<10 chars fails locally) + error mapping for WORKER_COMPLAINT_APPEAL_NOT_ALLOWED
+        XCTAssertThrowsError(
+            try WorkerComplaintContract.buildAppealPayload(reason: "Ngắn quá", idempotencyKey: "appeal-key-12345678")
+        ) { err in
+            XCTAssertEqual((err as? PortalApiError)?.backendCode, "WORKER_COMPLAINT_INVALID_INPUT")
+        }
+        let notAllowedErr = PortalApiError.mapHttpError(
+            statusCode: 409,
+            bodyData: Data(#"{"ok":false,"code":"WORKER_COMPLAINT_APPEAL_NOT_ALLOWED"}"#.utf8)
+        )
+        XCTAssertEqual(notAllowedErr.backendCode, "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED")
+        XCTAssertTrue(notAllowedErr.message.contains("Ban Giám đốc"))
+
+        // 4) POST /api/worker/complaints/{id}/appeal sends reason + Idempotency-Key & parses wrapped { ok, data: { idempotent_replay, complaint } }
+        MockURLProtocol.handler = { req in
+            if req.url?.path == "/api/worker/complaints/c-v2-1/appeal" && req.httpMethod == "POST" {
+                let appealedResp: [String: Any] = [
+                    "ok": true,
+                    "data": [
+                        "idempotent_replay": false,
+                        "complaint": [
+                            "complaint_id": "c-v2-1",
+                            "complaint_code": "KN-202612-0010",
+                            "category": "ATTENDANCE",
+                            "is_confidential_to_pm": true,
+                            "routing_tier": "HR_BOD_ONLY",
+                            "title": "Nguyễn Văn A - Khiếu nại Chấm công",
+                            "description": "Thiếu 1 ca đêm ngày 14/12 dù đã chấm công đủ.",
+                            "status": "IN_PROGRESS",
+                            "version": 4,
+                            "created_at": "2026-12-16T05:00:00.000Z",
+                            "updated_at": "2026-12-16T09:00:00.000Z",
+                            "hotline_phone": "0366 060 116",
+                            "hotline_tel": "0366060116",
+                            "project_managers": [[
+                                "display_name": "Leaked PM Should Be Hidden",
+                                "role_label": "Quản lý dự án",
+                                "phone": "0999999999"
+                            ]],
+                            "can_appeal": false,
+                            "appeal_count": 1,
+                            "appealed_at": "2026-12-16T09:00:00.000Z",
+                            "appeal_reason": "Bảng công tháng 12 vẫn thiếu 1 ca đêm của tôi.",
+                            "photos": [],
+                            "messages": []
+                        ]
+                    ]
+                ]
+                return (201, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: appealedResp))
+            }
+            return (404, [:], Data())
+        }
+
+        let service = WorkerPortalService(httpClient: makeMockClient(baseUrl: "https://hrpartner.vn"))
+        let appealRes = try await service.appealComplaint(
+            complaintId: "c-v2-1",
+            reason: "Bảng công tháng 12 vẫn thiếu 1 ca đêm của tôi.",
+            idempotencyKey: "appeal-key-abcdef123456"
+        )
+        XCTAssertFalse(appealRes.idempotentReplay)
+        XCTAssertEqual(appealRes.complaint.status, "IN_PROGRESS")
+        XCTAssertTrue(appealRes.complaint.isAppealed)
+        XCTAssertTrue(appealRes.complaint.isHrBodOnly)
+        XCTAssertFalse(appealRes.complaint.canAppeal)
+        XCTAssertEqual(appealRes.complaint.appealCount, 1)
+        XCTAssertTrue(appealRes.complaint.projectManagers.isEmpty, "Appealed HR_BOD_ONLY complaint must never expose PMs to worker")
+
+        let appealReq = try XCTUnwrap(MockURLProtocol.capturedRequests.first)
+        XCTAssertEqual(appealReq.headers["Idempotency-Key"], "appeal-key-abcdef123456")
+        XCTAssertEqual(appealReq.headers["Origin"], "https://hrpartner.vn")
+        let appealBody = try XCTUnwrap(appealReq.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(appealBody["reason"] as? String, "Bảng công tháng 12 vẫn thiếu 1 ca đêm của tôi.")
+        XCTAssertEqual(appealBody["idempotency_key"] as? String, "appeal-key-abcdef123456")
+    }
 }

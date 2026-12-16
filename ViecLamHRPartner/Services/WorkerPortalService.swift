@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 final class WorkerPortalService {
     static let expiredPhotoNotice = "Ảnh chấm công chỉ hiển thị trong 60 ngày."
@@ -234,5 +235,178 @@ final class WorkerPortalService {
 
     func fetchAttendancePhoto(eventId: String) async throws -> Data {
         try await httpClient.getBytes("/api/worker/attendance/photos/\(eventId)", step: "attendance_photo")
+    }
+
+    // MARK: - Worker Complaints
+
+    static func prepareComplaintPhotoUpload(
+        from image: UIImage,
+        index: Int = 1
+    ) throws -> WorkerComplaintPhotoUpload {
+        let jpegData = try AttendancePhotoPreparer.prepareJpegData(from: image)
+        return WorkerComplaintPhotoUpload(
+            fileName: "complaint-photo-\(max(1, index)).jpg",
+            mimeType: "image/jpeg",
+            data: jpegData
+        )
+    }
+
+    func fetchComplaints(
+        status: String? = nil,
+        limit: Int = 20,
+        offset: Int = 0
+    ) async throws -> WorkerComplaintsPage {
+        let safeLimit = min(max(limit, 1), 100)
+        let safeOffset = max(offset, 0)
+        var comps = URLComponents()
+        comps.path = "/api/worker/complaints"
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "limit", value: "\(safeLimit)"),
+            URLQueryItem(name: "offset", value: "\(safeOffset)")
+        ]
+        if let cleanStatus = status?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            items.append(URLQueryItem(name: "status", value: cleanStatus.uppercased()))
+        }
+        comps.queryItems = items
+        let path = comps.string ?? "/api/worker/complaints"
+        let json = try await httpClient.getJson(path, step: "worker_complaints_list")
+        return WorkerComplaintContract.parseComplaintsPage(json)
+    }
+
+    func createComplaint(
+        category: WorkerComplaintCategory,
+        description: String,
+        entryId: String? = nil,
+        photos: [WorkerComplaintPhotoUpload] = [],
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ) async throws -> WorkerComplaintCreateResult {
+        let parts = try WorkerComplaintContract.buildCreateMultipartParts(
+            category: category,
+            description: description,
+            entryId: entryId,
+            photos: photos,
+            idempotencyKey: idempotencyKey
+        )
+        let (_, json) = try await httpClient.postMultipartForm(
+            "/api/worker/complaints",
+            fields: parts.fields,
+            files: parts.files,
+            extraHeaders: ["Idempotency-Key": idempotencyKey],
+            step: "worker_complaint_create"
+        )
+        return try WorkerComplaintContract.parseComplaintCreateEnvelope(json)
+    }
+
+    func fetchComplaintDetail(complaintId: String) async throws -> WorkerComplaintDetail {
+        let safeId = try sanitizePathId(complaintId, errorCode: "WORKER_COMPLAINT_NOT_FOUND")
+        let json = try await httpClient.getJson(
+            "/api/worker/complaints/\(safeId)",
+            step: "worker_complaint_detail"
+        )
+        return try WorkerComplaintContract.parseComplaintDetailEnvelope(json)
+    }
+
+    func postComplaintMessage(
+        complaintId: String,
+        body: String,
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ) async throws -> WorkerComplaintMessageCreateResult {
+        let safeId = try sanitizePathId(complaintId, errorCode: "WORKER_COMPLAINT_NOT_FOUND")
+        let payload = try WorkerComplaintContract.buildMessagePayload(
+            body: body,
+            idempotencyKey: idempotencyKey
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/complaints/\(safeId)/messages",
+            bodyJson: payload,
+            extraHeaders: ["Idempotency-Key": idempotencyKey],
+            allowEmptySuccess: false,
+            step: "worker_complaint_message_create"
+        )
+        return try WorkerComplaintContract.parseComplaintMessageCreateEnvelope(json)
+    }
+
+    func appealComplaint(
+        complaintId: String,
+        reason: String,
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ) async throws -> WorkerComplaintAppealResult {
+        let safeId = try sanitizePathId(complaintId, errorCode: "WORKER_COMPLAINT_NOT_FOUND")
+        let payload = try WorkerComplaintContract.buildAppealPayload(
+            reason: reason,
+            idempotencyKey: idempotencyKey
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/complaints/\(safeId)/appeal",
+            bodyJson: payload,
+            extraHeaders: ["Idempotency-Key": idempotencyKey],
+            allowEmptySuccess: false,
+            step: "worker_complaint_appeal"
+        )
+        return try WorkerComplaintContract.parseComplaintAppealEnvelope(json)
+    }
+
+    func fetchComplaintPhotoData(complaintId: String, photoId: String) async throws -> Data {
+        let safeComplaintId = try sanitizePathId(complaintId, errorCode: "WORKER_COMPLAINT_NOT_FOUND")
+        let safePhotoId = try sanitizePathId(photoId, errorCode: "WORKER_COMPLAINT_PHOTO_INVALID")
+        return try await httpClient.getBytes(
+            "/api/worker/complaints/\(safeComplaintId)/photos/\(safePhotoId)",
+            step: "worker_complaint_photo"
+        )
+    }
+
+    // MARK: - Worker Job Referrals
+
+    func fetchReferrals(
+        limit: Int = 30,
+        offset: Int = 0
+    ) async throws -> WorkerReferralsPage {
+        let safeLimit = min(max(limit, 1), 100)
+        let safeOffset = max(offset, 0)
+        let json = try await httpClient.getJson(
+            "/api/worker/referrals?limit=\(safeLimit)&offset=\(safeOffset)",
+            step: "worker_referrals_list"
+        )
+        return WorkerReferralContract.parseReferralsPage(json)
+    }
+
+    func createReferral(
+        candidateName: String,
+        candidatePhone: String,
+        briefId: String? = nil,
+        note: String? = nil,
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ) async throws -> WorkerReferralCreateResult {
+        let payload = try WorkerReferralContract.buildCreatePayload(
+            candidateName: candidateName,
+            candidatePhone: candidatePhone,
+            briefId: briefId,
+            note: note,
+            idempotencyKey: idempotencyKey
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/referrals",
+            bodyJson: payload,
+            extraHeaders: ["Idempotency-Key": idempotencyKey],
+            allowEmptySuccess: false,
+            step: "worker_referral_create"
+        )
+        return try WorkerReferralContract.parseReferralCreateEnvelope(json)
+    }
+
+    private func sanitizePathId(_ raw: String, errorCode: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let valid = !trimmed.isEmpty
+            && trimmed != "."
+            && trimmed != ".."
+            && trimmed.range(of: "^[A-Za-z0-9._-]{1,128}$", options: .regularExpression) != nil
+        guard valid else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: errorCode,
+                message: "Mã định danh không hợp lệ."
+            )
+        }
+        return trimmed
     }
 }

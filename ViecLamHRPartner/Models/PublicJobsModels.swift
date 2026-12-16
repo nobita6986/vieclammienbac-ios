@@ -283,6 +283,10 @@ struct HrpCompanyProfile: Equatable {
 }
 
 enum HrpCompanyProfileData {
+    static let bodHotlineDisplay = "0366 060 116"
+    static let bodHotlineDigits = "0366060116"
+    static let bodHotlineTel = "tel:0366060116"
+
     static let profile = HrpCompanyProfile(
         legalName: "CÔNG TY TNHH HRP VIỆT NAM",
         englishName: "HRP VIET NAM COMPANY LIMITED",
@@ -292,7 +296,7 @@ enum HrpCompanyProfileData {
         address: "Khu đất DV Tân Ngọc, Thống Nhất, Bắc Kế, Xã Bình Tuyền, Tỉnh Phú Thọ, Việt Nam",
         hotlines: [
             HrpCompanyHotline(display: "0211 2216999", digits: "02112216999", telUri: "tel:02112216999"),
-            HrpCompanyHotline(display: "0366 060 116", digits: "0366060116", telUri: "tel:0366060116")
+            HrpCompanyHotline(display: bodHotlineDisplay, digits: bodHotlineDigits, telUri: bodHotlineTel)
         ],
         email: "nhanluchrp@gmail.com",
         emailMailtoUri: "mailto:nhanluchrp@gmail.com",
@@ -527,7 +531,8 @@ enum PublicJobsContract {
     static func buildQuickApplyPayload(
         applicantName: String,
         applicantPhone: String,
-        idempotencyKey: String
+        idempotencyKey: String,
+        refCode: String? = nil
     ) throws -> [String: Any] {
         guard let name = normalizeApplicantName(applicantName) else {
             throw PortalApiError(
@@ -552,16 +557,21 @@ enum PublicJobsContract {
                 message: "Mã phiên gửi đơn ứng tuyển không hợp lệ. Vui lòng thử lại."
             )
         }
-        return [
+        var payload: [String: Any] = [
             "applicant_name": name,
             "applicant_phone": phone,
             "idempotency_key": idempotencyKey
         ]
+        if let cleanRef = refCode?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            payload["ref_code"] = cleanRef.uppercased()
+        }
+        return payload
     }
 
     static func buildWorkerProfileApplyPayload(
         supplementalPhone: String?,
-        idempotencyKey: String
+        idempotencyKey: String,
+        refCode: String? = nil
     ) throws -> [String: Any] {
         guard isValidIdempotencyKey(idempotencyKey) else {
             throw PortalApiError(
@@ -584,6 +594,9 @@ enum PublicJobsContract {
                 )
             }
             payload["applicant_phone"] = normalized
+        }
+        if let cleanRef = refCode?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            payload["ref_code"] = cleanRef.uppercased()
         }
         return payload
     }

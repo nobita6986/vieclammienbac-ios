@@ -3,6 +3,9 @@ import SwiftUI
 struct PublicJobDetailSheet: View {
     let slug: String
     let service: PublicJobsService
+    var referralShareUrl: URL? = nil
+    var referralCode: String? = nil
+    var incomingRefCode: String? = nil
     let onSelectRelatedSlug: (String) -> Void
     let onQuickApply: (PublicJobItem) -> Void
 
@@ -54,6 +57,19 @@ struct PublicJobDetailSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { dismiss() }
+                }
+                if let shareUrl = effectiveShareUrl(for: detail?.item) {
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(
+                            item: shareUrl,
+                            subject: Text(detail?.item.general.customerName ?? "Việc làm HRPartner"),
+                            message: Text("Tham khảo tin tuyển dụng tại HRPartner:")
+                        ) {
+                            Label("Giới thiệu bạn bè", systemImage: "square.and.arrow.up")
+                                .font(.caption.weight(.bold))
+                        }
+                        .accessibilityIdentifier("public_job_detail_refer_toolbar_button")
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -108,6 +124,54 @@ struct PublicJobDetailSheet: View {
     private func detailScroll(item: PublicJobItem, related: [PublicJobItem]) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let refCode = incomingRefCode?.nilIfEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.2.fill")
+                            .font(.caption)
+                            .foregroundStyle(themeStore.palette.primary)
+                        Text("Mã giới thiệu \(refCode) sẽ tự động áp dụng khi bạn ứng tuyển.")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(themeStore.palette.primaryDark)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .accessibilityIdentifier("public_job_detail_incoming_ref_banner")
+                }
+
+                if let shareUrl = effectiveShareUrl(for: item) {
+                    ShareLink(
+                        item: shareUrl,
+                        subject: Text(item.general.customerName),
+                        message: Text("Tham khảo việc làm \(item.general.customerName) tại HRPartner:")
+                    ) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.2.fill")
+                                .foregroundStyle(themeStore.palette.primary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Giới thiệu bạn bè tin này")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(themeStore.palette.primaryDark)
+                                Text("Chia sẻ link gắn mã giới thiệu cá nhân của bạn")
+                                    .font(.caption)
+                                    .foregroundStyle(SemanticColors.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(themeStore.palette.primary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(themeStore.palette.primaryLight.opacity(0.75), in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusCard, style: .continuous)
+                                .stroke(themeStore.palette.primary.opacity(0.35), lineWidth: 0.9)
+                        )
+                    }
+                    .accessibilityIdentifier("public_job_detail_refer_share_card")
+                }
+
                 // Khối 1: Thông tin chung & Mức lương nổi bật
                 VStack(alignment: .leading, spacing: 10) {
                     Text(item.general.customerName)
@@ -426,5 +490,22 @@ struct PublicJobDetailSheet: View {
         } catch {
             errorMessage = PublicJobsContract.errorPublicJobsUnavailable
         }
+    }
+
+    private func effectiveShareUrl(for item: PublicJobItem?) -> URL? {
+        if let item, let code = referralCode?.nilIfEmpty {
+            let base = referralShareUrl.flatMap { url -> String? in
+                guard let scheme = url.scheme, let host = url.host else { return nil }
+                return "\(scheme)://\(host)"
+            } ?? PortalEnvironment.defaultBaseUrl
+            if let canonical = WorkerReferralContract.buildJobShareUrl(
+                baseUrl: base,
+                publicSlug: item.publicSlug,
+                referralCode: code
+            ) {
+                return canonical
+            }
+        }
+        return referralShareUrl
     }
 }
