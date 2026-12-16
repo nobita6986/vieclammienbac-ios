@@ -2531,7 +2531,8 @@ final class ViecLamHRPartnerTests: XCTestCase {
             (422, "WORKER_COMPLAINT_ENTRY_INVALID", "Đợt làm việc đã chọn không hợp lệ"),
             (422, "WORKER_REFERRAL_SELF_FORBIDDEN", "không thể tự giới thiệu"),
             (409, "WORKER_REFERRAL_DUPLICATE_ACTIVE", "30 ngày"),
-            (422, "WORKER_REFERRAL_INVALID_INPUT", "chưa hợp lệ")
+            (422, "WORKER_REFERRAL_INVALID_INPUT", "chưa hợp lệ"),
+            (413, "HTTP_413", "Ảnh tải lên vượt quá dung lượng cho phép")
         ]
         for (status, code, expectedSubstring) in errCodes {
             let mapped = PortalApiError.mapHttpError(statusCode: status, bodyData: Data("{\"code\":\"\(code)\"}".utf8))

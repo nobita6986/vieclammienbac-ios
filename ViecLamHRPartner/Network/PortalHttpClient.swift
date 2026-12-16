@@ -203,7 +203,7 @@ struct PortalApiError: Error, Equatable {
         case code == "WORKER_ATTENDANCE_PHOTO_METADATA_INVALID" || code == "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID":
             message = "Ảnh chụp chấm công không hợp lệ. Vui lòng chụp lại ảnh."
         case statusCode == 413:
-            message = "Ảnh chụp chấm công vượt quá dung lượng cho phép. Vui lòng chụp lại ảnh."
+            message = "Ảnh tải lên vượt quá dung lượng cho phép. Vui lòng chọn hoặc chụp lại ảnh nhỏ hơn."
         case code == "WORKER_ATTENDANCE_INVALID":
             message = "Dữ liệu chấm công chưa hợp lệ. Vui lòng thử lại."
         case code == "WORKER_ATTENDANCE_COMMIT_INDETERMINATE":

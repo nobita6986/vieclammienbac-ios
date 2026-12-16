@@ -208,7 +208,10 @@ struct WorkerReferralsView: View {
                         RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
                             .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
                     )
-                    .onChange(of: candidateName) { _ in formError = nil; formSuccess = nil }
+                    .onChange(of: candidateName) { newVal in
+                        formError = nil
+                        if !newVal.isEmpty { formSuccess = nil }
+                    }
                     .accessibilityIdentifier("referral_candidate_name_input")
             }
 
@@ -226,7 +229,10 @@ struct WorkerReferralsView: View {
                         RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
                             .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
                     )
-                    .onChange(of: candidatePhone) { _ in formError = nil; formSuccess = nil }
+                    .onChange(of: candidatePhone) { newVal in
+                        formError = nil
+                        if !newVal.isEmpty { formSuccess = nil }
+                    }
                     .accessibilityIdentifier("referral_candidate_phone_input")
             }
 
@@ -429,6 +435,7 @@ struct WorkerReferralsView: View {
         "\(candidateName.trimmingCharacters(in: .whitespacesAndNewlines))|\(candidatePhone.trimmingCharacters(in: .whitespacesAndNewlines))|\(selectedBriefId)|\(note.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 
+    @MainActor
     private func submitReferral() {
         guard !submitting else { return }
         formError = nil

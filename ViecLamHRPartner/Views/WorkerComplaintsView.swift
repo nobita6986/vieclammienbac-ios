@@ -19,8 +19,11 @@ struct WorkerComplaintsView: View {
     @State private var loading: Bool = true
     @State private var loadingMore: Bool = false
     @State private var errorMessage: String? = nil
+    @State private var loadTask: Task<Void, Never>? = nil
+    @State private var loadToken: Int = 0
 
     @State private var createSheetOpen: Bool = false
+    @State private var pendingCreatedComplaintId: String? = nil
     @State private var selectedComplaintId: String? = nil
 
     private let pageLimit = 20
@@ -52,7 +55,7 @@ struct WorkerComplaintsView: View {
                             .foregroundStyle(SemanticColors.dangerText)
                             .multilineTextAlignment(.center)
                         Button {
-                            Task { await loadComplaints(reset: true) }
+                            triggerLoad(reset: true)
                         } label: {
                             Text("Thử lại")
                                 .font(.subheadline.weight(.bold))
@@ -119,7 +122,7 @@ struct WorkerComplaintsView: View {
                             title: "Tải thêm (\(items.count)/\(total))",
                             isLoading: loadingMore
                         ) {
-                            Task { await loadComplaints(reset: false) }
+                            triggerLoad(reset: false)
                         }
                         .accessibilityIdentifier("worker_complaints_load_more")
                     }
@@ -129,25 +132,33 @@ struct WorkerComplaintsView: View {
         }
         .background(themeStore.palette.background)
         .refreshable {
+            loadTask?.cancel()
+            loadTask = nil
             await loadComplaints(reset: true)
         }
         .task {
             consumeInitialDeepLink()
             await loadComplaints(reset: true)
         }
+        .onDisappear {
+            loadTask?.cancel()
+        }
         .onChange(of: initialComplaintId) { _ in
             consumeInitialDeepLink()
         }
-        .sheet(isPresented: $createSheetOpen) {
+        .sheet(isPresented: $createSheetOpen, onDismiss: {
+            if let cid = pendingCreatedComplaintId {
+                pendingCreatedComplaintId = nil
+                selectedComplaintId = cid
+            }
+        }) {
             WorkerComplaintCreateSheet(
                 workerService: workerService,
                 episodes: episodes,
                 onSessionExpired: onSessionExpired,
                 onCreated: { created in
-                    Task {
-                        await loadComplaints(reset: true)
-                        selectedComplaintId = created.complaintId
-                    }
+                    pendingCreatedComplaintId = created.complaintId
+                    triggerLoad(reset: true)
                 }
             )
             .environmentObject(themeStore)
@@ -161,7 +172,7 @@ struct WorkerComplaintsView: View {
                 workerService: workerService,
                 onSessionExpired: onSessionExpired,
                 onUpdated: {
-                    Task { await loadComplaints(reset: true) }
+                    triggerLoad(reset: true)
                 }
             )
             .environmentObject(themeStore)
@@ -246,23 +257,23 @@ struct WorkerComplaintsView: View {
             HStack(spacing: 8) {
                 filterChip(title: "Tất cả (\(counts.total))", selected: selectedStatusFilter == nil) {
                     selectedStatusFilter = nil
-                    Task { await loadComplaints(reset: true) }
+                    triggerLoad(reset: true)
                 }
                 filterChip(title: "Mới tiếp nhận (\(counts.open))", selected: selectedStatusFilter == .open) {
                     selectedStatusFilter = .open
-                    Task { await loadComplaints(reset: true) }
+                    triggerLoad(reset: true)
                 }
                 filterChip(title: "Đang xử lý (\(counts.inProgress))", selected: selectedStatusFilter == .inProgress) {
                     selectedStatusFilter = .inProgress
-                    Task { await loadComplaints(reset: true) }
+                    triggerLoad(reset: true)
                 }
                 filterChip(title: "Đã giải quyết (\(counts.resolved))", selected: selectedStatusFilter == .resolved) {
                     selectedStatusFilter = .resolved
-                    Task { await loadComplaints(reset: true) }
+                    triggerLoad(reset: true)
                 }
                 filterChip(title: "Từ chối (\(counts.rejected))", selected: selectedStatusFilter == .rejected) {
                     selectedStatusFilter = .rejected
-                    Task { await loadComplaints(reset: true) }
+                    triggerLoad(reset: true)
                 }
             }
         }
@@ -298,26 +309,43 @@ struct WorkerComplaintsView: View {
     }
 
     @MainActor
+    private func triggerLoad(reset: Bool) {
+        loadTask?.cancel()
+        loadTask = Task {
+            await loadComplaints(reset: reset)
+        }
+    }
+
+    @MainActor
     private func loadComplaints(reset: Bool) async {
+        if !reset && (loadingMore || items.count >= total) {
+            return
+        }
+        loadToken += 1
+        let token = loadToken
         if reset {
             loading = true
+            loadingMore = false
             errorMessage = nil
         } else {
-            guard !loadingMore, items.count < total else { return }
             loadingMore = true
         }
         defer {
-            loading = false
-            loadingMore = false
+            if !Task.isCancelled && token == loadToken {
+                loading = false
+                loadingMore = false
+            }
         }
 
         let offset = reset ? 0 : items.count
+        let statusParam = selectedStatusFilter?.rawValue
         do {
             let page = try await workerService.fetchComplaints(
-                status: selectedStatusFilter?.rawValue,
+                status: statusParam,
                 limit: pageLimit,
                 offset: offset
             )
+            guard !Task.isCancelled, token == loadToken else { return }
             counts = page.counts
             total = page.total
             if !page.episodes.isEmpty || reset {
@@ -332,12 +360,14 @@ struct WorkerComplaintsView: View {
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
+            guard !Task.isCancelled, token == loadToken else { return }
             if err.isSessionExpired {
                 onSessionExpired()
                 return
             }
             errorMessage = err.message
         } catch {
+            guard !Task.isCancelled, token == loadToken else { return }
             errorMessage = "Không thể tải danh sách khiếu nại lúc này."
         }
     }
@@ -464,6 +494,7 @@ private struct WorkerComplaintCreateSheet: View {
     @State private var title: String = ""
     @State private var description: String = ""
     @State private var attachedPhotos: [WorkerComplaintPhotoUpload] = []
+    @State private var photoThumbnailsById: [String: UIImage] = [:]
     @State private var pickedPhotoItems: [PhotosPickerItem] = []
     @State private var showCameraSheet: Bool = false
     @State private var processingPhotos: Bool = false
@@ -677,7 +708,7 @@ private struct WorkerComplaintCreateSheet: View {
                             HStack(spacing: 10) {
                                 ForEach(attachedPhotos) { photo in
                                     ZStack(alignment: .topTrailing) {
-                                        if let img = UIImage(data: photo.data) {
+                                        if let img = photoThumbnailsById[photo.id] {
                                             Image(uiImage: img)
                                                 .resizable()
                                                 .scaledToFill()
@@ -691,6 +722,7 @@ private struct WorkerComplaintCreateSheet: View {
                                         Button {
                                             HapticsManager.selection()
                                             attachedPhotos.removeAll { $0.id == photo.id }
+                                            photoThumbnailsById.removeValue(forKey: photo.id)
                                         } label: {
                                             Image(systemName: "xmark.circle.fill")
                                                 .font(.title3)
@@ -828,34 +860,57 @@ private struct WorkerComplaintCreateSheet: View {
         }
         for item in items {
             if attachedPhotos.count >= WorkerComplaintContract.maxPhotos { break }
+            let nextIndex = attachedPhotos.count + 1
             do {
-                guard let rawData = try await item.loadTransferable(type: Data.self),
-                      let uiImage = UIImage(data: rawData) else {
+                guard let rawData = try await item.loadTransferable(type: Data.self) else {
                     errorMessage = "Không thể đọc ảnh đã chọn. Vui lòng thử ảnh khác."
                     continue
                 }
-                let prepared = try WorkerPortalService.prepareComplaintPhotoUpload(
-                    from: uiImage,
-                    index: attachedPhotos.count + 1
-                )
-                attachedPhotos.append(prepared)
+                let result: (upload: WorkerComplaintPhotoUpload, preview: UIImage) = try await Task.detached(priority: .userInitiated) {
+                    guard let uiImage = UIImage(data: rawData) else {
+                        throw AttendancePhotoPreparer.PhotoError.invalidImage
+                    }
+                    let prepared = try WorkerPortalService.prepareComplaintPhotoUpload(
+                        from: uiImage,
+                        index: nextIndex
+                    )
+                    let decodedPreview = UIImage(data: prepared.data) ?? uiImage
+                    return (prepared, decodedPreview)
+                }.value
+                if attachedPhotos.count < WorkerComplaintContract.maxPhotos {
+                    attachedPhotos.append(result.upload)
+                    photoThumbnailsById[result.upload.id] = result.preview
+                }
             } catch {
                 errorMessage = "Không thể xử lý ảnh đã chọn. Vui lòng chọn ảnh khác nhỏ hơn 10 MB."
             }
         }
     }
 
+    @MainActor
     private func appendCapturedImage(_ image: UIImage) {
         guard attachedPhotos.count < WorkerComplaintContract.maxPhotos else { return }
+        let nextIndex = attachedPhotos.count + 1
+        processingPhotos = true
         errorMessage = nil
-        do {
-            let prepared = try WorkerPortalService.prepareComplaintPhotoUpload(
-                from: image,
-                index: attachedPhotos.count + 1
-            )
-            attachedPhotos.append(prepared)
-        } catch {
-            errorMessage = "Không thể nén ảnh vừa chụp. Vui lòng chụp lại."
+        Task {
+            defer { processingPhotos = false }
+            do {
+                let result: (upload: WorkerComplaintPhotoUpload, preview: UIImage) = try await Task.detached(priority: .userInitiated) {
+                    let prepared = try WorkerPortalService.prepareComplaintPhotoUpload(
+                        from: image,
+                        index: nextIndex
+                    )
+                    let decodedPreview = UIImage(data: prepared.data) ?? image
+                    return (prepared, decodedPreview)
+                }.value
+                if attachedPhotos.count < WorkerComplaintContract.maxPhotos {
+                    attachedPhotos.append(result.upload)
+                    photoThumbnailsById[result.upload.id] = result.preview
+                }
+            } catch {
+                errorMessage = "Không thể nén ảnh vừa chụp. Vui lòng chụp lại."
+            }
         }
     }
 
@@ -863,6 +918,7 @@ private struct WorkerComplaintCreateSheet: View {
         "\(category.rawValue)|\(selectedEntryId)|\(effectiveConfidentialToPm)|\(title.trimmingCharacters(in: .whitespacesAndNewlines))|\(description.trimmingCharacters(in: .whitespacesAndNewlines))|\(attachedPhotos.map(\.id).joined(separator: ","))"
     }
 
+    @MainActor
     private func submit() {
         guard !submitting else { return }
         errorMessage = nil
@@ -921,7 +977,7 @@ private struct WorkerComplaintDetailSheet: View {
     @State private var loading: Bool = true
     @State private var errorMessage: String? = nil
 
-    @State private var photoBytesById: [String: Data] = [:]
+    @State private var photoImagesById: [String: UIImage] = [:]
     @State private var photoErrorById: [String: String] = [:]
     @State private var loadingPhotoIds: Set<String> = []
     @State private var fullscreenPhotoId: String? = nil
@@ -984,7 +1040,7 @@ private struct WorkerComplaintDetailSheet: View {
             set: { fullscreenPhotoId = $0?.photoId }
         )) { item in
             ComplaintPhotoFullscreenSheet(
-                imageData: photoBytesById[item.photoId],
+                image: photoImagesById[item.photoId],
                 loading: loadingPhotoIds.contains(item.photoId),
                 errorMessage: photoErrorById[item.photoId],
                 onRetry: {
@@ -1001,6 +1057,15 @@ private struct WorkerComplaintDetailSheet: View {
         let statusStyle = complaintStatusColors(d.status)
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(SemanticColors.warningText)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                }
+
                 // Header card
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
@@ -1089,7 +1154,7 @@ private struct WorkerComplaintDetailSheet: View {
                                     Button {
                                         HapticsManager.lightImpact()
                                         fullscreenPhotoId = photo.photoId
-                                        if photoBytesById[photo.photoId] == nil {
+                                        if photoImagesById[photo.photoId] == nil && !loadingPhotoIds.contains(photo.photoId) {
                                             Task { await loadPhoto(photoId: photo.photoId, force: true) }
                                         }
                                     } label: {
@@ -1098,7 +1163,7 @@ private struct WorkerComplaintDetailSheet: View {
                                                 .fill(SemanticColors.surfaceMuted)
                                                 .frame(width: 96, height: 96)
 
-                                            if let bytes = photoBytesById[photo.photoId], let uiImg = UIImage(data: bytes) {
+                                            if let uiImg = photoImagesById[photo.photoId] {
                                                 Image(uiImage: uiImg)
                                                     .resizable()
                                                     .scaledToFill()
@@ -1270,18 +1335,44 @@ private struct WorkerComplaintDetailSheet: View {
 
     @MainActor
     private func loadDetail() async {
+        if detail?.complaintId != complaintId {
+            detail = nil
+            photoImagesById = [:]
+            photoErrorById = [:]
+            loadingPhotoIds = []
+            fullscreenPhotoId = nil
+            replyText = ""
+            replyError = nil
+            lastReplyDraft = nil
+            replyIdempotencyKey = PublicJobsContract.newIdempotencyKey()
+        }
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        let targetId = complaintId
         do {
-            let loaded = try await workerService.fetchComplaintDetail(complaintId: complaintId)
+            let loaded = try await workerService.fetchComplaintDetail(complaintId: targetId)
+            guard !Task.isCancelled, targetId == complaintId else {
+                loading = false
+                return
+            }
             detail = loaded
-            for photo in loaded.photos where photoBytesById[photo.photoId] == nil {
-                Task { await loadPhoto(photoId: photo.photoId, force: false) }
+            loading = false
+
+            let unloadedPhotoIds = loaded.photos.map(\.photoId).filter { photoImagesById[$0] == nil }
+            if !unloadedPhotoIds.isEmpty {
+                await withTaskGroup(of: Void.self) { group in
+                    for photoId in unloadedPhotoIds {
+                        group.addTask {
+                            await loadPhoto(photoId: photoId, force: false)
+                        }
+                    }
+                }
             }
         } catch is CancellationError {
+            loading = false
             return
         } catch let err as PortalApiError {
+            loading = false
             if err.isSessionExpired {
                 dismiss()
                 onSessionExpired()
@@ -1289,24 +1380,34 @@ private struct WorkerComplaintDetailSheet: View {
             }
             errorMessage = err.message
         } catch {
+            loading = false
             errorMessage = "Không thể tải chi tiết khiếu nại."
         }
     }
 
     @MainActor
     private func loadPhoto(photoId: String, force: Bool) async {
-        if !force && (photoBytesById[photoId] != nil || loadingPhotoIds.contains(photoId)) {
+        if !force && (photoImagesById[photoId] != nil || loadingPhotoIds.contains(photoId)) {
             return
         }
+        let targetId = complaintId
         loadingPhotoIds.insert(photoId)
         photoErrorById[photoId] = nil
         defer { loadingPhotoIds.remove(photoId) }
         do {
             let data = try await workerService.fetchComplaintPhotoData(
-                complaintId: complaintId,
+                complaintId: targetId,
                 photoId: photoId
             )
-            photoBytesById[photoId] = data
+            let decoded = await Task.detached(priority: .utility) {
+                UIImage(data: data)
+            }.value
+            guard !Task.isCancelled, targetId == complaintId else { return }
+            if let decoded {
+                photoImagesById[photoId] = decoded
+            } else {
+                photoErrorById[photoId] = "Không hiển thị được ảnh bằng chứng."
+            }
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
@@ -1321,6 +1422,7 @@ private struct WorkerComplaintDetailSheet: View {
         }
     }
 
+    @MainActor
     private func sendReply() {
         guard !sendingReply, let body = replyText.nilIfEmpty else { return }
         replyError = nil
@@ -1398,7 +1500,7 @@ private struct ComplaintPhotoPreviewItem: Identifiable {
 }
 
 private struct ComplaintPhotoFullscreenSheet: View {
-    let imageData: Data?
+    let image: UIImage?
     let loading: Bool
     let errorMessage: String?
     let onRetry: () -> Void
@@ -1422,7 +1524,7 @@ private struct ComplaintPhotoFullscreenSheet: View {
                     Button("Thử lại", action: onRetry)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(themeStore.palette.primary)
-                } else if let imageData, let uiImg = UIImage(data: imageData) {
+                } else if let uiImg = image {
                     Image(uiImage: uiImg)
                         .resizable()
                         .scaledToFit()

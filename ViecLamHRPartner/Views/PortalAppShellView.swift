@@ -421,11 +421,13 @@ struct PortalAppShellView: View {
         }
     }
 
+    @MainActor
     private func handleSessionExpired() {
         httpClient.cookieStore.clearHost(httpClient.normalizedBaseUrl)
         currentActor = nil
         pendingPostLoginDeepLink = nil
         pendingComplaintId = nil
+        activeIncomingRefCode = nil
         workerReferralCode = nil
         workerShareBaseUrl = nil
         sessionEpoch += 1
@@ -436,12 +438,14 @@ struct PortalAppShellView: View {
         activeTab = .login
     }
 
+    @MainActor
     private func performLogout() {
         Task {
             await authService.logout()
             currentActor = nil
             pendingPostLoginDeepLink = nil
             pendingComplaintId = nil
+            activeIncomingRefCode = nil
             workerReferralCode = nil
             workerShareBaseUrl = nil
             sessionEpoch += 1
