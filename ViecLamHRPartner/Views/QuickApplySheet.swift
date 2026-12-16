@@ -4,6 +4,7 @@ struct QuickApplySheet: View {
     let target: PublicJobItem
     let service: PublicJobsService
     let workerActor: PortalActor?
+    var incomingRefCode: String? = nil
     let onSessionExpired: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -38,6 +39,22 @@ struct QuickApplySheet: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .hrpMutedTile()
+
+                    if let refCode = incomingRefCode?.nilIfEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.2.fill")
+                                .font(.caption)
+                                .foregroundStyle(themeStore.palette.primary)
+                            Text("Áp dụng mã giới thiệu: \(refCode)")
+                                .font(.caption.weight(.semibold).monospaced())
+                                .foregroundStyle(themeStore.palette.primaryDark)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        .accessibilityIdentifier("quick_apply_ref_code_badge")
+                    }
 
                     if let worker = workerActor, isWorkerMode {
                         VStack(alignment: .leading, spacing: 4) {
@@ -228,7 +245,8 @@ struct QuickApplySheet: View {
     private func currentFingerprint() -> String {
         let normName = isWorkerMode ? "worker" : (PublicJobsContract.normalizeApplicantName(nameInput) ?? "")
         let normPhone = PublicJobsContract.normalizeVietnamPhone(phoneInput) ?? ""
-        return "\(target.publicSlug)|\(normName)|\(normPhone)"
+        let normRef = incomingRefCode?.nilIfEmpty ?? ""
+        return "\(target.publicSlug)|\(normName)|\(normPhone)|\(normRef)"
     }
 
     private func invalidateResultIfFingerprintChanged() {
@@ -268,7 +286,8 @@ struct QuickApplySheet: View {
                     let result = try await service.submitWorkerProfileQuickApply(
                         slug: target.publicSlug,
                         supplementalPhone: supplemental,
-                        idempotencyKey: keyForReq
+                        idempotencyKey: keyForReq,
+                        refCode: incomingRefCode
                     )
                     submitResult = result
                     lastCompletedFingerprint = fp
@@ -321,7 +340,8 @@ struct QuickApplySheet: View {
                     slug: target.publicSlug,
                     applicantName: validName,
                     applicantPhone: validPhone,
-                    idempotencyKey: keyForReq
+                    idempotencyKey: keyForReq,
+                    refCode: incomingRefCode
                 )
                 submitResult = result
                 lastCompletedFingerprint = fp

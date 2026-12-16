@@ -20,6 +20,11 @@ struct PortalAppShellView: View {
     @State private var toastState: (message: String, style: HrpToastBanner.Style)? = nil
     @State private var sessionExpiredNotice: String? = nil
     @State private var pendingPostLoginDeepLink: String? = nil
+    @State private var pendingJobSlug: String? = nil
+    @State private var activeIncomingRefCode: String? = nil
+    @State private var pendingComplaintId: String? = nil
+    @State private var workerReferralCode: String? = nil
+    @State private var workerShareBaseUrl: String? = nil
 
     var body: some View {
         Group {
@@ -31,6 +36,9 @@ struct PortalAppShellView: View {
         }
         .task {
             await bootstrapSessionIfNeeded()
+        }
+        .task(id: currentActor?.appUserId) {
+            await prefetchWorkerReferralCodeIfNeeded()
         }
         .onChange(of: deepLinkPath) { newValue in
             consumeDeepLinkIfReady(newValue)
@@ -113,9 +121,12 @@ struct PortalAppShellView: View {
 
     private var mainShell: some View {
         let visibleTabs = PortalRouteGuard.tabsForRole(currentActor)
-        let effectiveTab = visibleTabs.contains(activeTab)
+        let effectiveTab = PortalRouteGuard.isTabAccessible(activeTab, for: currentActor)
             ? activeTab
             : PortalRouteGuard.defaultLandingTab(currentActor)
+        let highlightedBottomTab: PortalAppTab = (effectiveTab == .workerComplaints || effectiveTab == .workerReferrals)
+            ? .workerProfile
+            : effectiveTab
 
         return VStack(spacing: 0) {
             topBar
@@ -140,7 +151,7 @@ struct PortalAppShellView: View {
 
             PortalBottomTabBar(
                 tabs: visibleTabs,
-                selectedTab: effectiveTab,
+                selectedTab: highlightedBottomTab,
                 onSelect: { tab in
                     toastState = nil
                     activeTab = tab
@@ -221,6 +232,12 @@ struct PortalAppShellView: View {
             PublicJobsView(
                 service: publicJobsService,
                 workerActor: currentActor?.isWorker == true ? currentActor : nil,
+                pendingDeepLinkSlug: pendingJobSlug,
+                onConsumeDeepLinkSlug: { pendingJobSlug = nil },
+                incomingRefCode: activeIncomingRefCode,
+                workerReferralCode: workerReferralCode,
+                workerShareBaseUrl: workerShareBaseUrl,
+                defaultBaseUrl: httpClient.normalizedBaseUrl,
                 onSessionExpired: { handleSessionExpired() }
             )
         case .intro:
@@ -239,6 +256,9 @@ struct PortalAppShellView: View {
                     currentActor = actor
                     sessionEpoch += 1
                     let nav = PortalRouteGuard.resolvePostLoginNavigation(actor: actor, pendingDeepLink: pending)
+                    if nav.tab == .workerComplaints {
+                        pendingComplaintId = PortalRouteGuard.parseDeepLinkExtras(pending).complaintId
+                    }
                     activeTab = nav.tab
                     if let warning = nav.warningMessage {
                         toastState = (warning, .warning)
@@ -265,9 +285,39 @@ struct PortalAppShellView: View {
                 WorkerProfileView(
                     actor: actor,
                     workerService: workerService,
+                    onOpenReferrals: {
+                        toastState = nil
+                        activeTab = .workerReferrals
+                    },
+                    onOpenComplaints: {
+                        toastState = nil
+                        activeTab = .workerComplaints
+                    },
                     onOpenChangePassword: { changePasswordOpen = true },
                     onSessionExpired: { handleSessionExpired() },
                     onLogout: { performLogout() }
+                )
+            }
+        case .workerComplaints:
+            if currentActor?.isWorker == true {
+                WorkerComplaintsView(
+                    workerService: workerService,
+                    initialComplaintId: pendingComplaintId,
+                    onConsumeInitialComplaintId: { pendingComplaintId = nil },
+                    onBack: { activeTab = .workerProfile },
+                    onSessionExpired: { handleSessionExpired() }
+                )
+            }
+        case .workerReferrals:
+            if currentActor?.isWorker == true {
+                WorkerReferralsView(
+                    workerService: workerService,
+                    onReferralCodeLoaded: { code, baseUrl in
+                        workerReferralCode = code
+                        workerShareBaseUrl = baseUrl
+                    },
+                    onBack: { activeTab = .workerProfile },
+                    onSessionExpired: { handleSessionExpired() }
                 )
             }
         case .partnerRecruitment:
@@ -330,11 +380,21 @@ struct PortalAppShellView: View {
 
     private func consumeDeepLinkIfReady(_ rawPath: String?) {
         guard !bootstrappingSession, let rawPath = rawPath?.nilIfEmpty else { return }
+        let extras = PortalRouteGuard.parseDeepLinkExtras(rawPath)
+        if let ref = extras.referralCode {
+            activeIncomingRefCode = ref
+        }
+        if let slug = extras.jobSlug {
+            pendingJobSlug = slug
+        }
         if let deferred = PortalRouteGuard.normalizedDeferredDeepLink(rawPath, actor: currentActor) {
             pendingPostLoginDeepLink = deferred
         }
         switch PortalRouteGuard.resolveDeepLink(rawPath, actor: currentActor) {
         case .openTab(let target):
+            if target == .workerComplaints, let cid = extras.complaintId {
+                pendingComplaintId = cid
+            }
             activeTab = target
         case .denied(let fallback, let message):
             toastState = (message, .warning)
@@ -343,10 +403,31 @@ struct PortalAppShellView: View {
         deepLinkPath = nil
     }
 
+    @MainActor
+    private func prefetchWorkerReferralCodeIfNeeded() async {
+        guard currentActor?.isWorker == true else {
+            workerReferralCode = nil
+            workerShareBaseUrl = nil
+            return
+        }
+        do {
+            let page = try await workerService.fetchReferrals(limit: 1, offset: 0)
+            if !page.referralCode.isEmpty {
+                workerReferralCode = page.referralCode
+                workerShareBaseUrl = page.shareBaseUrl
+            }
+        } catch {
+            // Non-blocking background prefetch; WorkerReferralsView retries on demand.
+        }
+    }
+
     private func handleSessionExpired() {
         httpClient.cookieStore.clearHost(httpClient.normalizedBaseUrl)
         currentActor = nil
         pendingPostLoginDeepLink = nil
+        pendingComplaintId = nil
+        workerReferralCode = nil
+        workerShareBaseUrl = nil
         sessionEpoch += 1
         accountMenuOpen = false
         changePasswordOpen = false
@@ -360,6 +441,9 @@ struct PortalAppShellView: View {
             await authService.logout()
             currentActor = nil
             pendingPostLoginDeepLink = nil
+            pendingComplaintId = nil
+            workerReferralCode = nil
+            workerShareBaseUrl = nil
             sessionEpoch += 1
             accountMenuOpen = false
             changePasswordOpen = false
@@ -445,6 +529,8 @@ private struct AccountMenuSheet: View {
                 (.workerAttendance, "Chấm công", "clock.badge.checkmark.fill", "menu_worker_attendance"),
                 (.workerEpisodes, "Lịch sử làm việc", "clock.arrow.circlepath", "menu_worker_history"),
                 (.workerPayroll, "Bảng lương", "wallet.pass.fill", "menu_worker_payroll"),
+                (.workerReferrals, "Giới thiệu bạn bè", "person.2.fill", "menu_worker_referrals"),
+                (.workerComplaints, "Khiếu nại / Phản ánh", "exclamationmark.bubble.fill", "menu_worker_complaints"),
                 (.workerProfile, "Hồ sơ NLĐ", "person.text.rectangle.fill", "menu_worker_profile")
             ]
         }

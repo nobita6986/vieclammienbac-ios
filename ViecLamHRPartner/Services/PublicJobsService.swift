@@ -30,7 +30,8 @@ final class PublicJobsService {
         slug: String,
         applicantName: String,
         applicantPhone: String,
-        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey(),
+        refCode: String? = nil
     ) async throws -> QuickApplySubmitResult {
         guard PublicJobsContract.isValidJobSlug(slug) else {
             throw PortalApiError(
@@ -43,7 +44,8 @@ final class PublicJobsService {
         let payload = try PublicJobsContract.buildQuickApplyPayload(
             applicantName: applicantName,
             applicantPhone: applicantPhone,
-            idempotencyKey: idempotencyKey
+            idempotencyKey: idempotencyKey,
+            refCode: refCode
         )
         let (_, json) = try await httpClient.postJson(
             "/api/public/jobs/\(cleanSlug)/apply",
@@ -58,7 +60,8 @@ final class PublicJobsService {
     func submitWorkerProfileQuickApply(
         slug: String,
         supplementalPhone: String? = nil,
-        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey(),
+        refCode: String? = nil
     ) async throws -> QuickApplySubmitResult {
         guard PublicJobsContract.isValidJobSlug(slug) else {
             throw PortalApiError(
@@ -70,7 +73,8 @@ final class PublicJobsService {
         let cleanSlug = slug.trimmingCharacters(in: .whitespacesAndNewlines)
         let payload = try PublicJobsContract.buildWorkerProfileApplyPayload(
             supplementalPhone: supplementalPhone,
-            idempotencyKey: idempotencyKey
+            idempotencyKey: idempotencyKey,
+            refCode: refCode
         )
         let (_, json) = try await httpClient.postJson(
             "/api/public/jobs/\(cleanSlug)/apply",

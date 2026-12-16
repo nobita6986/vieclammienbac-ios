@@ -527,7 +527,8 @@ enum PublicJobsContract {
     static func buildQuickApplyPayload(
         applicantName: String,
         applicantPhone: String,
-        idempotencyKey: String
+        idempotencyKey: String,
+        refCode: String? = nil
     ) throws -> [String: Any] {
         guard let name = normalizeApplicantName(applicantName) else {
             throw PortalApiError(
@@ -552,16 +553,21 @@ enum PublicJobsContract {
                 message: "Mã phiên gửi đơn ứng tuyển không hợp lệ. Vui lòng thử lại."
             )
         }
-        return [
+        var payload: [String: Any] = [
             "applicant_name": name,
             "applicant_phone": phone,
             "idempotency_key": idempotencyKey
         ]
+        if let cleanRef = refCode?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            payload["ref_code"] = cleanRef.uppercased()
+        }
+        return payload
     }
 
     static func buildWorkerProfileApplyPayload(
         supplementalPhone: String?,
-        idempotencyKey: String
+        idempotencyKey: String,
+        refCode: String? = nil
     ) throws -> [String: Any] {
         guard isValidIdempotencyKey(idempotencyKey) else {
             throw PortalApiError(
@@ -584,6 +590,9 @@ enum PublicJobsContract {
                 )
             }
             payload["applicant_phone"] = normalized
+        }
+        if let cleanRef = refCode?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            payload["ref_code"] = cleanRef.uppercased()
         }
         return payload
     }

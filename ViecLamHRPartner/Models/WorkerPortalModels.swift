@@ -566,3 +566,764 @@ enum AttendanceDateUtils {
         return String(format: "%04d-%02d-%02d", comps.year ?? 2026, comps.month ?? 1, comps.day ?? 1)
     }
 }
+
+// MARK: - Worker Complaints
+
+enum WorkerComplaintCategory: String, CaseIterable, Identifiable, Equatable {
+    case attendance = "ATTENDANCE"
+    case payrollAdvance = "PAYROLL_ADVANCE"
+    case projectManager = "PROJECT_MANAGER"
+    case workplaceEnvironment = "WORKPLACE_ENVIRONMENT"
+    case other = "OTHER"
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .attendance: return "Chấm công"
+        case .payrollAdvance: return "Lương & Ứng lương"
+        case .projectManager: return "Quản lý dự án"
+        case .workplaceEnvironment: return "Môi trường làm việc"
+        case .other: return "Khác"
+        }
+    }
+
+    var forcesConfidentialToPm: Bool {
+        self == .projectManager
+    }
+
+    static func resolveConfidentialToPm(category: WorkerComplaintCategory, userToggle: Bool) -> Bool {
+        category.forcesConfidentialToPm ? true : userToggle
+    }
+
+    static func displayLabel(forRaw raw: String) -> String {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if let known = WorkerComplaintCategory(rawValue: normalized) {
+            return known.displayLabel
+        }
+        return normalized.isEmpty ? "Khác" : normalized
+    }
+}
+
+enum WorkerComplaintStatus: String, CaseIterable, Identifiable, Equatable {
+    case open = "OPEN"
+    case inProgress = "IN_PROGRESS"
+    case resolved = "RESOLVED"
+    case rejected = "REJECTED"
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .open: return "Mới tiếp nhận"
+        case .inProgress: return "Đang xử lý"
+        case .resolved: return "Đã giải quyết"
+        case .rejected: return "Từ chối"
+        }
+    }
+
+    static func isClosed(rawStatus: String) -> Bool {
+        let norm = rawStatus.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return norm == WorkerComplaintStatus.resolved.rawValue
+            || norm == WorkerComplaintStatus.rejected.rawValue
+    }
+
+    static func displayLabel(forRaw raw: String) -> String {
+        let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        switch norm {
+        case "OPEN": return "Mới tiếp nhận"
+        case "IN_PROGRESS": return "Đang xử lý"
+        case "RESOLVED": return "Đã giải quyết"
+        case "REJECTED": return "Từ chối / Không đủ căn cứ"
+        default: return norm.isEmpty ? "Đang cập nhật" : norm
+        }
+    }
+}
+
+struct WorkerComplaintCounts: Equatable {
+    let total: Int
+    let open: Int
+    let inProgress: Int
+    let resolved: Int
+    let rejected: Int
+
+    static let zero = WorkerComplaintCounts(total: 0, open: 0, inProgress: 0, resolved: 0, rejected: 0)
+}
+
+struct WorkerComplaintEpisodeOption: Equatable, Identifiable {
+    let entryId: String
+    let employeeCode: String
+    let projectId: String
+    let projectName: String
+    let firstWorkDate: String
+    let employmentStatus: String
+
+    var id: String { entryId }
+}
+
+struct WorkerComplaintSummary: Equatable, Identifiable {
+    let complaintId: String
+    let complaintCode: String
+    let category: String
+    let isConfidentialToPm: Bool
+    let routingTier: String
+    let title: String
+    let status: String
+    let entryId: String?
+    let projectId: String?
+    let projectName: String?
+    let photoCount: Int
+    let messageCount: Int
+    let resolutionSummary: String?
+    let version: Int
+    let createdAt: String
+    let updatedAt: String
+    let resolvedAt: String?
+
+    var id: String { complaintId }
+
+    var isHrBodOnly: Bool {
+        isConfidentialToPm || routingTier.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "HR_BOD_ONLY"
+    }
+
+    var isClosed: Bool {
+        WorkerComplaintStatus.isClosed(rawStatus: status)
+    }
+}
+
+struct WorkerComplaintsPage: Equatable {
+    let workerAccountId: String
+    let total: Int
+    let limit: Int
+    let offset: Int
+    let counts: WorkerComplaintCounts
+    let items: [WorkerComplaintSummary]
+    let episodes: [WorkerComplaintEpisodeOption]
+}
+
+struct WorkerComplaintPhoto: Equatable, Identifiable {
+    let photoId: String
+    let sortOrder: Int
+    let mimeType: String
+    let sizeBytes: Int
+    let url: String
+    let createdAt: String
+
+    var id: String { photoId }
+}
+
+struct WorkerComplaintMessage: Equatable, Identifiable {
+    let messageId: String
+    let senderKind: String
+    let senderDisplayLabel: String
+    let visibility: String
+    let body: String
+    let createdAt: String
+
+    var id: String { messageId }
+
+    var isWorkerSender: Bool {
+        senderKind.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "WORKER"
+    }
+}
+
+struct WorkerComplaintDetail: Equatable, Identifiable {
+    let complaintId: String
+    let complaintCode: String
+    let category: String
+    let isConfidentialToPm: Bool
+    let routingTier: String
+    let title: String
+    let description: String
+    let status: String
+    let entryId: String?
+    let projectId: String?
+    let projectName: String?
+    let resolutionSummary: String?
+    let version: Int
+    let createdAt: String
+    let updatedAt: String
+    let resolvedAt: String?
+    let photos: [WorkerComplaintPhoto]
+    let messages: [WorkerComplaintMessage]
+
+    var id: String { complaintId }
+
+    var isHrBodOnly: Bool {
+        isConfidentialToPm || routingTier.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "HR_BOD_ONLY"
+    }
+
+    var isClosed: Bool {
+        WorkerComplaintStatus.isClosed(rawStatus: status)
+    }
+
+    var publicMessages: [WorkerComplaintMessage] {
+        messages.filter { $0.visibility.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() != "INTERNAL_ONLY" }
+    }
+}
+
+struct WorkerComplaintCreateResult: Equatable {
+    let idempotentReplay: Bool
+    let complaint: WorkerComplaintDetail
+}
+
+struct WorkerComplaintMessageCreateResult: Equatable {
+    let idempotentReplay: Bool
+    let message: WorkerComplaintMessage
+}
+
+struct WorkerComplaintPhotoUpload: Equatable, Identifiable {
+    let id: String
+    let fileName: String
+    let mimeType: String
+    let data: Data
+
+    init(
+        id: String = UUID().uuidString,
+        fileName: String,
+        mimeType: String = "image/jpeg",
+        data: Data
+    ) {
+        self.id = id
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.data = data
+    }
+}
+
+enum WorkerComplaintContract {
+    static let maxPhotos = 3
+    static let maxPhotoBytes = 10 * 1024 * 1024
+    static let minTitleLength = 3
+    static let maxTitleLength = 200
+    static let minDescriptionLength = 10
+    static let maxDescriptionLength = 4000
+    static let minMessageLength = 1
+    static let maxMessageLength = 4000
+    static let allowedPhotoMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp"]
+
+    static func formatRoutingTierVi(_ raw: String, isConfidentialToPm: Bool = false) -> String {
+        let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if isConfidentialToPm || norm == "HR_BOD_ONLY" {
+            return "Bảo mật · Chỉ HR / Ban Quản trị"
+        }
+        if norm == "PROJECT_AND_HR" {
+            return "QLDA & Nhân sự"
+        }
+        return norm.isEmpty ? "Nhân sự" : norm
+    }
+
+    static func buildCreateMultipartParts(
+        category: WorkerComplaintCategory,
+        title: String,
+        description: String,
+        entryId: String?,
+        isConfidentialToPm: Bool,
+        photos: [WorkerComplaintPhotoUpload],
+        idempotencyKey: String
+    ) throws -> (fields: [(name: String, value: String)], files: [MultipartFilePart]) {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (minTitleLength...maxTitleLength).contains(trimmedTitle.count) else {
+            throw PortalApiError(
+                statusCode: 422,
+                backendCode: "WORKER_COMPLAINT_INVALID_INPUT",
+                field: "title",
+                message: "Tiêu đề khiếu nại phải từ \(minTitleLength) đến \(maxTitleLength) ký tự."
+            )
+        }
+        let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (minDescriptionLength...maxDescriptionLength).contains(trimmedDescription.count) else {
+            throw PortalApiError(
+                statusCode: 422,
+                backendCode: "WORKER_COMPLAINT_INVALID_INPUT",
+                field: "description",
+                message: "Nội dung chi tiết phải từ \(minDescriptionLength) đến \(maxDescriptionLength) ký tự."
+            )
+        }
+        guard PublicJobsContract.isValidIdempotencyKey(idempotencyKey) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "INVALID_IDEMPOTENCY_KEY",
+                message: "Mã phiên gửi khiếu nại không hợp lệ. Vui lòng thử lại."
+            )
+        }
+        guard photos.count <= maxPhotos else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "WORKER_COMPLAINT_TOO_MANY_PHOTOS",
+                message: "Chỉ được đính kèm tối đa \(maxPhotos) ảnh bằng chứng cho mỗi khiếu nại."
+            )
+        }
+
+        var fileParts: [MultipartFilePart] = []
+        for (idx, photo) in photos.enumerated() {
+            let mime = photo.mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard allowedPhotoMimeTypes.contains(mime) else {
+                throw PortalApiError(
+                    statusCode: 422,
+                    backendCode: "WORKER_COMPLAINT_PHOTO_INVALID",
+                    message: "Ảnh đính kèm không hợp lệ (chỉ hỗ trợ JPG, PNG hoặc WebP)."
+                )
+            }
+            guard !photo.data.isEmpty, photo.data.count <= maxPhotoBytes else {
+                throw PortalApiError(
+                    statusCode: 413,
+                    backendCode: "WORKER_COMPLAINT_PHOTO_TOO_LARGE",
+                    message: "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB."
+                )
+            }
+            let safeName = photo.fileName.nilIfEmpty ?? "complaint-\(idx + 1).jpg"
+            fileParts.append(
+                MultipartFilePart(
+                    fieldName: "photos",
+                    fileName: safeName,
+                    mimeType: mime,
+                    data: photo.data
+                )
+            )
+        }
+
+        let effectiveConfidential = WorkerComplaintCategory.resolveConfidentialToPm(
+            category: category,
+            userToggle: isConfidentialToPm
+        )
+
+        var fields: [(name: String, value: String)] = [
+            ("category", category.rawValue),
+            ("title", trimmedTitle),
+            ("description", trimmedDescription),
+            ("is_confidential_to_pm", effectiveConfidential ? "true" : "false"),
+            ("idempotency_key", idempotencyKey)
+        ]
+        if let cleanEntry = entryId?.nilIfEmpty {
+            fields.append(("entry_id", cleanEntry))
+        }
+
+        return (fields, fileParts)
+    }
+
+    static func buildMessagePayload(body: String, idempotencyKey: String) throws -> [String: Any] {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (minMessageLength...maxMessageLength).contains(trimmed.count) else {
+            throw PortalApiError(
+                statusCode: 422,
+                backendCode: "WORKER_COMPLAINT_INVALID_INPUT",
+                field: "body",
+                message: "Nội dung phản hồi phải từ \(minMessageLength) đến \(maxMessageLength) ký tự."
+            )
+        }
+        guard PublicJobsContract.isValidIdempotencyKey(idempotencyKey) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "INVALID_IDEMPOTENCY_KEY",
+                message: "Mã phiên gửi phản hồi không hợp lệ. Vui lòng thử lại."
+            )
+        }
+        return [
+            "body": trimmed,
+            "idempotency_key": idempotencyKey
+        ]
+    }
+
+    static func parseComplaintsPage(_ json: [String: Any]) -> WorkerComplaintsPage {
+        let countsObj = json["counts"] as? [String: Any]
+        let counts = WorkerComplaintCounts(
+            total: (countsObj?["total"] as? Int) ?? 0,
+            open: (countsObj?["open"] as? Int) ?? 0,
+            inProgress: (countsObj?["in_progress"] as? Int) ?? 0,
+            resolved: (countsObj?["resolved"] as? Int) ?? 0,
+            rejected: (countsObj?["rejected"] as? Int) ?? 0
+        )
+
+        let rawItems = (json["items"] as? [[String: Any]]) ?? []
+        let items = rawItems.map { obj in
+            let isConf = (obj["is_confidential_to_pm"] as? Bool) ?? false
+            let tier = (obj["routing_tier"] as? String)?.nilIfEmpty ?? (isConf ? "HR_BOD_ONLY" : "PROJECT_AND_HR")
+            return WorkerComplaintSummary(
+                complaintId: (obj["complaint_id"] as? String) ?? "",
+                complaintCode: (obj["complaint_code"] as? String) ?? "",
+                category: (obj["category"] as? String) ?? "OTHER",
+                isConfidentialToPm: isConf,
+                routingTier: tier,
+                title: (obj["title"] as? String) ?? "",
+                status: (obj["status"] as? String) ?? "OPEN",
+                entryId: (obj["entry_id"] as? String)?.nilIfEmpty,
+                projectId: (obj["project_id"] as? String)?.nilIfEmpty,
+                projectName: (obj["project_name"] as? String)?.nilIfEmpty,
+                photoCount: (obj["photo_count"] as? Int) ?? 0,
+                messageCount: (obj["message_count"] as? Int) ?? 0,
+                resolutionSummary: (obj["resolution_summary"] as? String)?.nilIfEmpty,
+                version: (obj["version"] as? Int) ?? 1,
+                createdAt: (obj["created_at"] as? String) ?? "",
+                updatedAt: (obj["updated_at"] as? String) ?? "",
+                resolvedAt: (obj["resolved_at"] as? String)?.nilIfEmpty
+            )
+        }
+
+        let rawEpisodes = (json["episodes"] as? [[String: Any]]) ?? []
+        let episodes = rawEpisodes.map { ep in
+            WorkerComplaintEpisodeOption(
+                entryId: (ep["entry_id"] as? String) ?? "",
+                employeeCode: (ep["employee_code"] as? String) ?? "",
+                projectId: (ep["project_id"] as? String) ?? "",
+                projectName: (ep["project_name"] as? String) ?? "",
+                firstWorkDate: (ep["first_work_date"] as? String) ?? "",
+                employmentStatus: (ep["employment_status"] as? String) ?? ""
+            )
+        }
+
+        return WorkerComplaintsPage(
+            workerAccountId: (json["worker_account_id"] as? String) ?? "",
+            total: (json["total"] as? Int) ?? items.count,
+            limit: max(1, (json["limit"] as? Int) ?? 20),
+            offset: max(0, (json["offset"] as? Int) ?? 0),
+            counts: counts,
+            items: items,
+            episodes: episodes
+        )
+    }
+
+    static func parseComplaintDetailEnvelope(_ json: [String: Any]) throws -> WorkerComplaintDetail {
+        guard let obj = json["complaint"] as? [String: Any] else {
+            throw PortalApiError(
+                statusCode: 200,
+                backendCode: "CONTRACT_INVALID",
+                message: "Thiếu dữ liệu chi tiết khiếu nại từ máy chủ."
+            )
+        }
+        return parseComplaintDetail(obj)
+    }
+
+    static func parseComplaintCreateEnvelope(_ json: [String: Any]) throws -> WorkerComplaintCreateResult {
+        let complaint = try parseComplaintDetailEnvelope(json)
+        return WorkerComplaintCreateResult(
+            idempotentReplay: (json["idempotent_replay"] as? Bool) ?? false,
+            complaint: complaint
+        )
+    }
+
+    static func parseComplaintMessageCreateEnvelope(_ json: [String: Any]) throws -> WorkerComplaintMessageCreateResult {
+        guard let msgObj = json["message"] as? [String: Any] else {
+            throw PortalApiError(
+                statusCode: 200,
+                backendCode: "CONTRACT_INVALID",
+                message: "Thiếu dữ liệu phản hồi khiếu nại từ máy chủ."
+            )
+        }
+        return WorkerComplaintMessageCreateResult(
+            idempotentReplay: (json["idempotent_replay"] as? Bool) ?? false,
+            message: parseComplaintMessage(msgObj)
+        )
+    }
+
+    static func parseComplaintDetail(_ obj: [String: Any]) -> WorkerComplaintDetail {
+        let isConf = (obj["is_confidential_to_pm"] as? Bool) ?? false
+        let tier = (obj["routing_tier"] as? String)?.nilIfEmpty ?? (isConf ? "HR_BOD_ONLY" : "PROJECT_AND_HR")
+        let rawPhotos = (obj["photos"] as? [[String: Any]]) ?? []
+        let photos = rawPhotos.map { p in
+            WorkerComplaintPhoto(
+                photoId: (p["photo_id"] as? String) ?? "",
+                sortOrder: (p["sort_order"] as? Int) ?? 0,
+                mimeType: (p["mime_type"] as? String) ?? "image/jpeg",
+                sizeBytes: (p["size_bytes"] as? Int) ?? 0,
+                url: (p["url"] as? String) ?? "",
+                createdAt: (p["created_at"] as? String) ?? ""
+            )
+        }.sorted { $0.sortOrder < $1.sortOrder }
+
+        let rawMessages = (obj["messages"] as? [[String: Any]]) ?? []
+        let messages = rawMessages.map { parseComplaintMessage($0) }
+
+        return WorkerComplaintDetail(
+            complaintId: (obj["complaint_id"] as? String) ?? "",
+            complaintCode: (obj["complaint_code"] as? String) ?? "",
+            category: (obj["category"] as? String) ?? "OTHER",
+            isConfidentialToPm: isConf,
+            routingTier: tier,
+            title: (obj["title"] as? String) ?? "",
+            description: (obj["description"] as? String) ?? "",
+            status: (obj["status"] as? String) ?? "OPEN",
+            entryId: (obj["entry_id"] as? String)?.nilIfEmpty,
+            projectId: (obj["project_id"] as? String)?.nilIfEmpty,
+            projectName: (obj["project_name"] as? String)?.nilIfEmpty,
+            resolutionSummary: (obj["resolution_summary"] as? String)?.nilIfEmpty,
+            version: (obj["version"] as? Int) ?? 1,
+            createdAt: (obj["created_at"] as? String) ?? "",
+            updatedAt: (obj["updated_at"] as? String) ?? "",
+            resolvedAt: (obj["resolved_at"] as? String)?.nilIfEmpty,
+            photos: photos,
+            messages: messages
+        )
+    }
+
+    static func parseComplaintMessage(_ obj: [String: Any]) -> WorkerComplaintMessage {
+        let senderKind = (obj["sender_kind"] as? String) ?? "STAFF"
+        let defaultLabel = senderKind.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "WORKER"
+            ? "Bạn"
+            : "Nhân sự / Ban Quản trị"
+        return WorkerComplaintMessage(
+            messageId: (obj["message_id"] as? String) ?? "",
+            senderKind: senderKind,
+            senderDisplayLabel: (obj["sender_display_label"] as? String)?.nilIfEmpty ?? defaultLabel,
+            visibility: (obj["visibility"] as? String) ?? "PUBLIC",
+            body: (obj["body"] as? String) ?? "",
+            createdAt: (obj["created_at"] as? String) ?? ""
+        )
+    }
+}
+
+// MARK: - Worker Job Referrals
+
+enum WorkerReferralProgressStatus: String, CaseIterable, Identifiable, Equatable {
+    case submitted = "SUBMITTED"
+    case contacting = "CONTACTING"
+    case hired = "HIRED"
+    case notEligible = "NOT_ELIGIBLE"
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .submitted: return "Đã tiếp nhận"
+        case .contacting: return "Đang liên hệ"
+        case .hired: return "Đã đi làm"
+        case .notEligible: return "Chưa phù hợp"
+        }
+    }
+
+    static func displayLabel(forRaw raw: String) -> String {
+        let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if let known = WorkerReferralProgressStatus(rawValue: norm) {
+            return known.displayLabel
+        }
+        return norm.isEmpty ? "Đã tiếp nhận" : norm
+    }
+}
+
+struct WorkerReferralCounts: Equatable {
+    let total: Int
+    let submitted: Int
+    let contacting: Int
+    let hired: Int
+    let notEligible: Int
+
+    static let zero = WorkerReferralCounts(total: 0, submitted: 0, contacting: 0, hired: 0, notEligible: 0)
+}
+
+struct WorkerReferralItem: Equatable, Identifiable {
+    let referralId: String
+    let sourceMode: String
+    let candidateName: String
+    let candidatePhoneMasked: String
+    let briefId: String?
+    let jobTitle: String?
+    let projectId: String?
+    let projectName: String?
+    let progressStatus: String
+    let note: String?
+    let createdAt: String
+    let updatedAt: String
+
+    var id: String { referralId }
+}
+
+struct WorkerReferralActiveJob: Equatable, Identifiable {
+    let briefId: String
+    let publicSlug: String
+    let jobTitle: String
+    let projectId: String
+    let projectName: String
+
+    var id: String { briefId }
+}
+
+struct WorkerReferralsPage: Equatable {
+    let workerAccountId: String
+    let referralCode: String
+    let shareBaseUrl: String
+    let counts: WorkerReferralCounts
+    let total: Int
+    let limit: Int
+    let offset: Int
+    let items: [WorkerReferralItem]
+    let activeJobs: [WorkerReferralActiveJob]
+}
+
+struct WorkerReferralCreateResult: Equatable {
+    let idempotentReplay: Bool
+    let referral: WorkerReferralItem
+}
+
+enum WorkerReferralContract {
+    static let maxNoteLength = 1000
+    private static let canonicalReferralCodeRegex = try! NSRegularExpression(
+        pattern: "^GT-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$"
+    )
+
+    static func isValidReferralCode(_ raw: String) -> Bool {
+        let upper = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let range = NSRange(location: 0, length: upper.utf16.count)
+        return canonicalReferralCodeRegex.firstMatch(in: upper, range: range) != nil
+    }
+
+    static func formatSourceModeVi(_ raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "DIRECT_FORM": return "Form trực tiếp"
+        case "REFERRAL_LINK": return "Link giới thiệu"
+        default: return raw.nilIfEmpty ?? "Giới thiệu"
+        }
+    }
+
+    static func buildJobShareUrl(
+        baseUrl: String,
+        publicSlug: String,
+        referralCode: String
+    ) -> URL? {
+        guard let cleanCode = referralCode.nilIfEmpty?.uppercased(),
+              PublicJobsContract.isValidJobSlug(publicSlug) else {
+            return nil
+        }
+        let cleanBase = PortalHttpClient.normalizeBaseUrl(baseUrl)
+        let cleanSlug = publicSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var comps = URLComponents(string: "\(cleanBase)/viec-lam/\(cleanSlug)") else {
+            return nil
+        }
+        comps.queryItems = [URLQueryItem(name: "ref", value: cleanCode)]
+        return comps.url
+    }
+
+    static func buildPortalShareUrl(
+        baseUrl: String,
+        referralCode: String
+    ) -> URL? {
+        guard let cleanCode = referralCode.nilIfEmpty?.uppercased() else { return nil }
+        let cleanBase = PortalHttpClient.normalizeBaseUrl(baseUrl)
+        guard var comps = URLComponents(string: "\(cleanBase)/viec-lam") else {
+            return nil
+        }
+        comps.queryItems = [URLQueryItem(name: "ref", value: cleanCode)]
+        return comps.url
+    }
+
+    static func buildCreatePayload(
+        candidateName: String,
+        candidatePhone: String,
+        briefId: String?,
+        note: String?,
+        idempotencyKey: String
+    ) throws -> [String: Any] {
+        guard let validName = PublicJobsContract.normalizeApplicantName(candidateName) else {
+            throw PortalApiError(
+                statusCode: 422,
+                backendCode: "WORKER_REFERRAL_INVALID_INPUT",
+                field: "candidate_name",
+                message: "Họ và tên người được giới thiệu phải từ 2 đến 120 ký tự."
+            )
+        }
+        guard let validPhone = PublicJobsContract.normalizeVietnamPhone(candidatePhone) else {
+            throw PortalApiError(
+                statusCode: 422,
+                backendCode: "WORKER_REFERRAL_INVALID_INPUT",
+                field: "candidate_phone",
+                message: "Số điện thoại Việt Nam chưa hợp lệ (VD: 0912345678 hoặc +84912345678)."
+            )
+        }
+        let cleanNote = note?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        if let cleanNote, cleanNote.count > maxNoteLength {
+            throw PortalApiError(
+                statusCode: 422,
+                backendCode: "WORKER_REFERRAL_INVALID_INPUT",
+                field: "note",
+                message: "Ghi chú giới thiệu tối đa \(maxNoteLength) ký tự."
+            )
+        }
+        guard PublicJobsContract.isValidIdempotencyKey(idempotencyKey) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "INVALID_IDEMPOTENCY_KEY",
+                message: "Mã phiên gửi giới thiệu không hợp lệ. Vui lòng thử lại."
+            )
+        }
+        var payload: [String: Any] = [
+            "candidate_name": validName,
+            "candidate_phone": validPhone,
+            "idempotency_key": idempotencyKey
+        ]
+        if let cleanBrief = briefId?.nilIfEmpty {
+            payload["brief_id"] = cleanBrief
+        }
+        if let cleanNote {
+            payload["note"] = cleanNote
+        }
+        return payload
+    }
+
+    static func parseReferralsPage(_ json: [String: Any]) -> WorkerReferralsPage {
+        let countsObj = json["counts"] as? [String: Any]
+        let counts = WorkerReferralCounts(
+            total: (countsObj?["total"] as? Int) ?? 0,
+            submitted: (countsObj?["submitted"] as? Int) ?? 0,
+            contacting: (countsObj?["contacting"] as? Int) ?? 0,
+            hired: (countsObj?["hired"] as? Int) ?? 0,
+            notEligible: (countsObj?["not_eligible"] as? Int) ?? 0
+        )
+
+        let rawItems = (json["items"] as? [[String: Any]]) ?? []
+        let items = rawItems.map { parseReferralItem($0) }
+
+        let rawJobs = (json["active_jobs"] as? [[String: Any]]) ?? []
+        let activeJobs = rawJobs.compactMap { j -> WorkerReferralActiveJob? in
+            guard let briefId = (j["brief_id"] as? String)?.nilIfEmpty else { return nil }
+            return WorkerReferralActiveJob(
+                briefId: briefId,
+                publicSlug: (j["public_slug"] as? String) ?? "",
+                jobTitle: (j["job_title"] as? String) ?? "",
+                projectId: (j["project_id"] as? String) ?? "",
+                projectName: (j["project_name"] as? String) ?? ""
+            )
+        }
+
+        return WorkerReferralsPage(
+            workerAccountId: (json["worker_account_id"] as? String) ?? "",
+            referralCode: (json["referral_code"] as? String) ?? "",
+            shareBaseUrl: (json["share_base_url"] as? String)?.nilIfEmpty ?? PortalEnvironment.defaultBaseUrl,
+            counts: counts,
+            total: (json["total"] as? Int) ?? items.count,
+            limit: max(1, (json["limit"] as? Int) ?? 30),
+            offset: max(0, (json["offset"] as? Int) ?? 0),
+            items: items,
+            activeJobs: activeJobs
+        )
+    }
+
+    static func parseReferralCreateEnvelope(_ json: [String: Any]) throws -> WorkerReferralCreateResult {
+        guard let refObj = json["referral"] as? [String: Any] else {
+            throw PortalApiError(
+                statusCode: 200,
+                backendCode: "CONTRACT_INVALID",
+                message: "Thiếu dữ liệu giới thiệu từ máy chủ."
+            )
+        }
+        return WorkerReferralCreateResult(
+            idempotentReplay: (json["idempotent_replay"] as? Bool) ?? false,
+            referral: parseReferralItem(refObj)
+        )
+    }
+
+    static func parseReferralItem(_ obj: [String: Any]) -> WorkerReferralItem {
+        WorkerReferralItem(
+            referralId: (obj["referral_id"] as? String) ?? "",
+            sourceMode: (obj["source_mode"] as? String) ?? "DIRECT_FORM",
+            candidateName: (obj["candidate_name"] as? String) ?? "",
+            candidatePhoneMasked: (obj["candidate_phone_masked"] as? String) ?? "",
+            briefId: (obj["brief_id"] as? String)?.nilIfEmpty,
+            jobTitle: (obj["job_title"] as? String)?.nilIfEmpty,
+            projectId: (obj["project_id"] as? String)?.nilIfEmpty,
+            projectName: (obj["project_name"] as? String)?.nilIfEmpty,
+            progressStatus: (obj["progress_status"] as? String) ?? "SUBMITTED",
+            note: (obj["note"] as? String)?.nilIfEmpty,
+            createdAt: (obj["created_at"] as? String) ?? "",
+            updatedAt: (obj["updated_at"] as? String) ?? ""
+        )
+    }
+}

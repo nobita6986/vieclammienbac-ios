@@ -71,6 +71,8 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
     case workerEpisodes = "worker_history"
     case workerPayroll = "worker_payroll"
     case workerProfile = "worker_profile"
+    case workerComplaints = "worker_complaints"
+    case workerReferrals = "worker_referrals"
 
     // Vendor
     case partnerRecruitment = "partner_recruitment"
@@ -92,6 +94,8 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
         case .workerEpisodes: return "Lịch sử"
         case .workerPayroll: return "Bảng lương"
         case .workerProfile: return "Hồ sơ"
+        case .workerComplaints: return "Khiếu nại"
+        case .workerReferrals: return "Giới thiệu bạn"
         case .partnerRecruitment: return "Tuyển dụng"
         case .partnerWorkers: return "NLĐ"
         case .partnerFinance: return "Công nợ"
@@ -109,6 +113,8 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
         case .workerEpisodes: return "clock.arrow.circlepath"
         case .workerPayroll: return "wallet.pass"
         case .workerProfile: return "person.text.rectangle"
+        case .workerComplaints: return "exclamationmark.bubble"
+        case .workerReferrals: return "person.2"
         case .partnerRecruitment: return "chart.bar"
         case .partnerWorkers: return "person.3"
         case .partnerFinance: return "wallet.pass"
@@ -126,6 +132,8 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
         case .workerEpisodes: return "clock.arrow.circlepath"
         case .workerPayroll: return "wallet.pass.fill"
         case .workerProfile: return "person.text.rectangle.fill"
+        case .workerComplaints: return "exclamationmark.bubble.fill"
+        case .workerReferrals: return "person.2.fill"
         case .partnerRecruitment: return "chart.bar.fill"
         case .partnerWorkers: return "person.3.fill"
         case .partnerFinance: return "wallet.pass.fill"
@@ -139,7 +147,18 @@ enum DeepLinkDecision: Equatable {
     case denied(fallbackTab: PortalAppTab, message: String)
 }
 
+struct PortalDeepLinkExtras: Equatable {
+    let jobSlug: String?
+    let referralCode: String?
+    let complaintId: String?
+
+    static let empty = PortalDeepLinkExtras(jobSlug: nil, referralCode: nil, complaintId: nil)
+}
+
 enum PortalRouteGuard {
+    private static let refQueryCodeRegex = try! NSRegularExpression(pattern: "^[A-Z0-9_-]{3,40}$")
+    private static let safePathIdRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9._-]{1,128}$")
+
     static func tabsForRole(_ actor: PortalActor?) -> [PortalAppTab] {
         guard let actor else {
             return [.jobs, .intro, .contact, .login]
@@ -154,6 +173,16 @@ enum PortalRouteGuard {
             return [.jobs, .partnerFinance, .partnerProfile, .intro, .contact]
         }
         return [.jobs]
+    }
+
+    static func isTabAccessible(_ tab: PortalAppTab, for actor: PortalActor?) -> Bool {
+        if tabsForRole(actor).contains(tab) {
+            return true
+        }
+        if actor?.isWorker == true && (tab == .workerComplaints || tab == .workerReferrals) {
+            return true
+        }
+        return false
     }
 
     static func defaultLandingTab(_ actor: PortalActor?) -> PortalAppTab {
@@ -205,6 +234,12 @@ enum PortalRouteGuard {
             }
             if clean.hasPrefix("/worker/payroll") || clean.hasPrefix("/worker/salary-advances") {
                 return .openTab(.workerPayroll)
+            }
+            if clean == "/worker/complaints" || clean.hasPrefix("/worker/complaints/") {
+                return .openTab(.workerComplaints)
+            }
+            if clean == "/worker/referrals" || clean.hasPrefix("/worker/referrals/") {
+                return .openTab(.workerReferrals)
             }
             return .openTab(.workerProfile)
         }
@@ -266,25 +301,85 @@ enum PortalRouteGuard {
     }
 
     static func extractDeepLinkPath(from url: URL, allowedHost: String) -> String? {
+        func appendQueryIfPresent(_ path: String) -> String {
+            if let q = url.query?.nilIfEmpty {
+                return "\(path)?\(q)"
+            }
+            return path
+        }
+
         let scheme = url.scheme?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if scheme == "http" || scheme == "https" {
             let expectedHost = allowedHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let actualHost = url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
             guard !expectedHost.isEmpty, actualHost == expectedHost else { return nil }
-            return url.path.isEmpty ? "/" : url.path
+            let path = url.path.isEmpty ? "/" : url.path
+            return appendQueryIfPresent(path)
         }
         if scheme == "vlmb" {
             let hostPart = url.host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let pathPart = url.path
             if !hostPart.isEmpty {
-                return "/\(hostPart)\(pathPart)"
+                return appendQueryIfPresent("/\(hostPart)\(pathPart)")
             }
-            return pathPart.isEmpty ? "/" : pathPart
+            return appendQueryIfPresent(pathPart.isEmpty ? "/" : pathPart)
         }
         if scheme == nil {
-            return url.path.isEmpty ? "/" : url.path
+            return appendQueryIfPresent(url.path.isEmpty ? "/" : url.path)
         }
         return nil
+    }
+
+    static func sanitizeIncomingRefCode(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        let upper = trimmed.uppercased()
+        let range = NSRange(location: 0, length: upper.utf16.count)
+        guard refQueryCodeRegex.firstMatch(in: upper, range: range) != nil else { return nil }
+        return upper
+    }
+
+    static func parseDeepLinkExtras(_ rawPath: String?) -> PortalDeepLinkExtras {
+        guard let trimmed = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return .empty
+        }
+        let components = URLComponents(string: trimmed)
+        let pathOnly: String
+        if let parsedPath = components?.path, !parsedPath.isEmpty {
+            pathOnly = parsedPath
+        } else {
+            pathOnly = trimmed.split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
+        }
+        let segments = pathOnly.split(separator: "/").map(String.init)
+
+        var jobSlug: String? = nil
+        var complaintId: String? = nil
+
+        if segments.count >= 2 && segments[0].lowercased() == "viec-lam" {
+            let candidateSlug = segments[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if PublicJobsContract.isValidJobSlug(candidateSlug) {
+                jobSlug = candidateSlug
+            }
+        } else if segments.count >= 3
+                    && segments[0].lowercased() == "worker"
+                    && segments[1].lowercased() == "complaints" {
+            let candidateId = segments[2].trimmingCharacters(in: .whitespacesAndNewlines)
+            let range = NSRange(location: 0, length: candidateId.utf16.count)
+            if candidateId != "." && candidateId != ".."
+                && safePathIdRegex.firstMatch(in: candidateId, range: range) != nil {
+                complaintId = candidateId
+            }
+        }
+
+        let rawRef = components?.queryItems?.first(where: { $0.name.lowercased() == "ref" })?.value
+        let refCode = sanitizeIncomingRefCode(rawRef)
+
+        return PortalDeepLinkExtras(
+            jobSlug: jobSlug,
+            referralCode: refCode,
+            complaintId: complaintId
+        )
     }
 }
 

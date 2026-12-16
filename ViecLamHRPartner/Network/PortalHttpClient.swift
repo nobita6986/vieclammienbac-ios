@@ -178,6 +178,28 @@ struct PortalApiError: Error, Equatable {
             message = "Kích thước ảnh chấm công không khớp hoặc vượt quá giới hạn. Vui lòng chụp lại ảnh."
         case code == "WORKER_ATTENDANCE_PHOTO_SHA256_MISMATCH":
             message = "Dữ liệu ảnh chấm công bị lỗi khi truyền tải. Vui lòng chụp lại ảnh."
+        case code == "WORKER_COMPLAINT_CLOSED":
+            message = "Khiếu nại này đã được đóng nên không thể gửi thêm phản hồi."
+        case code == "WORKER_COMPLAINT_TOO_MANY_PHOTOS":
+            message = "Chỉ được đính kèm tối đa 3 ảnh bằng chứng cho mỗi khiếu nại."
+        case code == "WORKER_COMPLAINT_ENTRY_INVALID":
+            message = "Đợt làm việc đã chọn không hợp lệ hoặc không thuộc hồ sơ của bạn."
+        case code == "WORKER_COMPLAINT_NOT_FOUND":
+            message = "Không tìm thấy khiếu nại hoặc bạn không có quyền xem."
+        case code == "WORKER_COMPLAINT_FORBIDDEN":
+            message = "Bạn không có quyền truy cập khiếu nại này."
+        case code == "WORKER_COMPLAINT_PHOTO_TOO_LARGE":
+            message = "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB."
+        case code == "WORKER_COMPLAINT_PHOTO_INVALID":
+            message = "Ảnh đính kèm không hợp lệ (chỉ hỗ trợ JPG, PNG hoặc WebP)."
+        case code == "WORKER_COMPLAINT_INVALID_INPUT":
+            message = backendMessage ?? "Thông tin khiếu nại chưa đầy đủ hoặc không hợp lệ. Vui lòng kiểm tra lại."
+        case code == "WORKER_REFERRAL_SELF_FORBIDDEN":
+            message = "Bạn không thể tự giới thiệu số điện thoại của chính mình."
+        case code == "WORKER_REFERRAL_DUPLICATE_ACTIVE":
+            message = "Bạn đã giới thiệu số điện thoại này trong vòng 30 ngày gần đây."
+        case code == "WORKER_REFERRAL_INVALID_INPUT":
+            message = backendMessage ?? "Thông tin giới thiệu chưa hợp lệ. Vui lòng kiểm tra lại họ tên và số điện thoại."
         case code == "WORKER_ATTENDANCE_PHOTO_METADATA_INVALID" || code == "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID":
             message = "Ảnh chụp chấm công không hợp lệ. Vui lòng chụp lại ảnh."
         case statusCode == 413:
@@ -210,6 +232,13 @@ struct PortalApiError: Error, Equatable {
             message: message
         )
     }
+}
+
+struct MultipartFilePart: Equatable {
+    let fieldName: String
+    let fileName: String
+    let mimeType: String
+    let data: Data
 }
 
 final class PortalHttpClient {
@@ -365,6 +394,65 @@ final class PortalHttpClient {
 
         let (status, data) = try await executeData(request: req, step: step)
         return try parseJsonObject(data: data, statusCode: status)
+    }
+
+    static func buildMultipartFormBody(
+        boundary: String,
+        fields: [(name: String, value: String)],
+        files: [MultipartFilePart]
+    ) -> Data {
+        func sanitizeHeaderToken(_ raw: String) -> String {
+            raw.replacingOccurrences(of: "\"", with: "_")
+                .replacingOccurrences(of: "\r", with: "")
+                .replacingOccurrences(of: "\n", with: "")
+        }
+
+        var body = Data()
+        for field in fields {
+            let safeName = sanitizeHeaderToken(field.name)
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(safeName)\"\r\n\r\n".data(using: .utf8)!)
+            body.append(field.value.data(using: .utf8)!)
+            body.append("\r\n".data(using: .utf8)!)
+        }
+        for file in files {
+            let safeField = sanitizeHeaderToken(file.fieldName)
+            let safeFile = sanitizeHeaderToken(file.fileName)
+            let safeMime = sanitizeHeaderToken(file.mimeType)
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(safeField)\"; filename=\"\(safeFile)\"\r\n".data(using: .utf8)!)
+            body.append("Content-Type: \(safeMime)\r\n\r\n".data(using: .utf8)!)
+            body.append(file.data)
+            body.append("\r\n".data(using: .utf8)!)
+        }
+        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
+        return body
+    }
+
+    func postMultipartForm(
+        _ path: String,
+        fields: [(name: String, value: String)],
+        files: [MultipartFilePart],
+        extraHeaders: [String: String] = [:],
+        step: String = "http_multipart"
+    ) async throws -> (Int, [String: Any]) {
+        let url = try resolveUrl(path)
+        let boundary = "Boundary-\(UUID().uuidString)"
+        let body = Self.buildMultipartFormBody(boundary: boundary, fields: fields, files: files)
+
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        for (k, v) in extraHeaders {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        req.httpBody = body
+
+        let (status, data) = try await executeData(request: req, step: step)
+        let parsed = try parseJsonObject(data: data, statusCode: status)
+        return (status, parsed)
     }
 
     func getBytes(_ pathWithQuery: String, step: String = "http_bytes") async throws -> Data {
@@ -640,7 +728,7 @@ enum PortalEnvironment {
     static var appDisplayVersion: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "APP_DISPLAY_VERSION") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "1.0.14.13122026")
+        return (raw?.isEmpty == false ? raw! : "1.0.15.16122026")
     }
 
     static var appVersionHeaderValue: String {
@@ -652,13 +740,13 @@ enum PortalEnvironment {
             .trimmingCharacters(in: .whitespacesAndNewlines), !short.isEmpty {
             return short
         }
-        return "1.0.14.13122026"
+        return "1.0.15.16122026"
     }
 
     static var appBuildHeaderValue: String {
         let raw = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (raw?.isEmpty == false ? raw! : "23")
+        return (raw?.isEmpty == false ? raw! : "24")
     }
 
     static var appIdHeaderValue: String {

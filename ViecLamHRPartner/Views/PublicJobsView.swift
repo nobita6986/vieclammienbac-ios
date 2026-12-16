@@ -3,6 +3,12 @@ import SwiftUI
 struct PublicJobsView: View {
     let service: PublicJobsService
     let workerActor: PortalActor?
+    var pendingDeepLinkSlug: String? = nil
+    var onConsumeDeepLinkSlug: (() -> Void)? = nil
+    var incomingRefCode: String? = nil
+    var workerReferralCode: String? = nil
+    var workerShareBaseUrl: String? = nil
+    var defaultBaseUrl: String = PortalEnvironment.defaultBaseUrl
     let onSessionExpired: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
@@ -25,6 +31,22 @@ struct PublicJobsView: View {
         ScrollView {
             LazyVStack(spacing: 12) {
                 searchAndFilterBar
+
+                if let refCode = incomingRefCode?.nilIfEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "person.2.fill")
+                            .font(.caption)
+                            .foregroundStyle(themeStore.palette.primary)
+                        Text("Mã giới thiệu \(refCode) đang được áp dụng cho đơn ứng tuyển.")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(themeStore.palette.primaryDark)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .accessibilityIdentifier("public_jobs_incoming_ref_banner")
+                }
 
                 if let facets {
                     HStack(spacing: 8) {
@@ -51,6 +73,7 @@ struct PublicJobsView: View {
                         PublicJobSummaryCard(
                             indexNumber: index + 1,
                             item: item,
+                            referralShareUrl: referralShareUrl(forSlug: item.publicSlug),
                             onTapDetail: {
                                 HapticsManager.lightImpact()
                                 selectedJobSlug = item.publicSlug
@@ -83,9 +106,13 @@ struct PublicJobsView: View {
         .scrollDismissesKeyboard(.interactively)
         .dismissKeyboardOnTapOutside()
         .task {
+            consumePendingSlugIfNeeded()
             if items.isEmpty {
                 await fetchPage(page: 1, append: false)
             }
+        }
+        .onChange(of: pendingDeepLinkSlug) { _ in
+            consumePendingSlugIfNeeded()
         }
         .sheet(isPresented: $filterSheetOpen) {
             PublicJobsFilterSheet(
@@ -106,6 +133,9 @@ struct PublicJobsView: View {
             PublicJobDetailSheet(
                 slug: sheetItem.slug,
                 service: service,
+                referralShareUrl: referralShareUrl(forSlug: sheetItem.slug),
+                referralCode: workerActor?.isWorker == true ? workerReferralCode : nil,
+                incomingRefCode: incomingRefCode,
                 onSelectRelatedSlug: { nextSlug in
                     selectedJobSlug = nextSlug
                 },
@@ -123,6 +153,7 @@ struct PublicJobsView: View {
                 target: target,
                 service: service,
                 workerActor: workerActor,
+                incomingRefCode: incomingRefCode,
                 onSessionExpired: onSessionExpired
             )
             .environmentObject(themeStore)
@@ -276,6 +307,26 @@ struct PublicJobsView: View {
         .hrpCardSurface()
     }
 
+    private func consumePendingSlugIfNeeded() {
+        if let slug = pendingDeepLinkSlug?.nilIfEmpty {
+            selectedJobSlug = slug
+            onConsumeDeepLinkSlug?()
+        }
+    }
+
+    private func referralShareUrl(forSlug slug: String) -> URL? {
+        guard workerActor?.isWorker == true,
+              let code = workerReferralCode?.nilIfEmpty else {
+            return nil
+        }
+        let base = workerShareBaseUrl?.nilIfEmpty ?? defaultBaseUrl
+        return WorkerReferralContract.buildJobShareUrl(
+            baseUrl: base,
+            publicSlug: slug,
+            referralCode: code
+        )
+    }
+
     private func triggerReload() {
         loadTask?.cancel()
         loadTask = Task {
@@ -338,6 +389,7 @@ private struct JobSlugSheetItem: Identifiable {
 private struct PublicJobSummaryCard: View {
     let indexNumber: Int
     let item: PublicJobItem
+    var referralShareUrl: URL? = nil
     let onTapDetail: () -> Void
     let onTapApply: () -> Void
 
@@ -457,6 +509,25 @@ private struct PublicJobSummaryCard: View {
                 }
                 .buttonStyle(HrpPressableButtonStyle())
                 .accessibilityIdentifier("job_apply_button_\(item.id)")
+            }
+
+            if let shareUrl = referralShareUrl {
+                ShareLink(
+                    item: shareUrl,
+                    subject: Text(item.general.customerName),
+                    message: Text("Tham khảo việc làm \(item.general.customerName) tại HRPartner:")
+                ) {
+                    Label("Giới thiệu bạn bè", systemImage: "square.and.arrow.up")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(themeStore.palette.primary)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(themeStore.palette.primaryLight.opacity(0.7), in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                .stroke(themeStore.palette.primary.opacity(0.32), lineWidth: 0.8)
+                        )
+                }
+                .accessibilityIdentifier("job_refer_share_button_\(item.id)")
             }
         }
         .padding(14)
