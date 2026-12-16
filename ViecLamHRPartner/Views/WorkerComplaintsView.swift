@@ -30,28 +30,47 @@ struct WorkerComplaintsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                headerRow
-                countsSummaryBar
+            VStack(alignment: .leading, spacing: 14) {
+                if let onBack {
+                    Button {
+                        HapticsManager.lightImpact()
+                        onBack()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.caption.weight(.bold))
+                            Text("Quay lại Hồ sơ")
+                                .font(.caption.weight(.bold))
+                        }
+                        .foregroundStyle(themeStore.palette.primary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(themeStore.palette.primaryLight, in: Capsule())
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_complaints_back_button")
+                }
+
+                heroHeaderCard
                 statusFilterBar
 
                 if loading && items.isEmpty {
                     VStack(spacing: 10) {
                         ProgressView().tint(themeStore.palette.primary)
                         Text("Đang tải danh sách khiếu nại…")
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(SemanticColors.textSecondary)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
+                    .padding(.vertical, 36)
                     .hrpCardSurface()
                 } else if let errorMessage, items.isEmpty {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.title2)
                             .foregroundStyle(SemanticColors.dangerText)
                         Text(errorMessage)
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(SemanticColors.dangerText)
                             .multilineTextAlignment(.center)
                         Button {
@@ -60,9 +79,9 @@ struct WorkerComplaintsView: View {
                             Text("Thử lại")
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 20)
-                                .frame(minHeight: 44)
-                                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                                .padding(.horizontal, 24)
+                                .frame(minHeight: 46)
+                                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         .buttonStyle(HrpPressableButtonStyle())
                     }
@@ -76,36 +95,23 @@ struct WorkerComplaintsView: View {
                             .foregroundStyle(SemanticColors.textMuted)
                         Text(
                             selectedStatusFilter == nil
-                                ? "Bạn chưa gửi khiếu nại hoặc phản ánh nào."
-                                : "Không có khiếu nại nào ở trạng thái \"\(selectedStatusFilter!.displayLabel)\"."
+                                ? "Bạn chưa gửi khiếu nại nào."
+                                : "Không có khiếu nại nào ở mục \"\(selectedStatusFilter!.displayLabel)\"."
                         )
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(SemanticColors.textSecondary)
                         .multilineTextAlignment(.center)
-
-                        Button {
-                            HapticsManager.lightImpact()
-                            createSheetOpen = true
-                        } label: {
-                            Label("Gửi khiếu nại / phản ánh", systemImage: "plus.circle.fill")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 16)
-                                .frame(minHeight: 44)
-                                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                        }
-                        .buttonStyle(HrpPressableButtonStyle())
                     }
-                    .padding(20)
+                    .padding(24)
                     .frame(maxWidth: .infinity)
                     .hrpCardSurface()
                     .accessibilityIdentifier("worker_complaints_empty")
                 } else {
                     if let errorMessage {
                         Text(errorMessage)
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(SemanticColors.warningText)
-                            .padding(10)
+                            .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
                     }
@@ -119,7 +125,7 @@ struct WorkerComplaintsView: View {
 
                     if items.count < total {
                         HrpLoadMoreButton(
-                            title: "Tải thêm (\(items.count)/\(total))",
+                            title: "Xem thêm (\(items.count)/\(total))",
                             isLoading: loadingMore
                         ) {
                             triggerLoad(reset: false)
@@ -180,76 +186,36 @@ struct WorkerComplaintsView: View {
         .accessibilityIdentifier("worker_complaints_screen")
     }
 
-    private var headerRow: some View {
-        HStack(spacing: 8) {
-            if let onBack {
-                Button {
-                    HapticsManager.lightImpact()
-                    onBack()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left")
-                            .font(.caption.weight(.bold))
-                        Text("Hồ sơ")
-                            .font(.caption.weight(.bold))
-                    }
-                    .foregroundStyle(themeStore.palette.primary)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 36)
-                    .background(themeStore.palette.primaryLight, in: Capsule())
-                }
-                .buttonStyle(HrpPressableButtonStyle())
-                .accessibilityIdentifier("worker_complaints_back_button")
-            }
+    private var heroHeaderCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Khiếu nại của tôi")
+                .font(.title3.weight(.heavy))
+                .foregroundStyle(SemanticColors.textPrimary)
 
-            HrpSectionHeading(title: "Khiếu nại / Phản ánh")
-            Spacer(minLength: 4)
+            Text("Gặp vấn đề về chấm công, lương hay công việc? Gửi ngay để công ty hỗ trợ.")
+                .font(.subheadline)
+                .foregroundStyle(SemanticColors.textSecondary)
 
             Button {
                 HapticsManager.lightImpact()
                 createSheetOpen = true
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 8) {
                     Image(systemName: "plus.circle.fill")
-                        .font(.subheadline)
-                    Text("Gửi mới")
-                        .font(.caption.weight(.bold))
+                        .font(.body.weight(.bold))
+                    Text("Gửi khiếu nại")
+                        .font(.body.weight(.bold))
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 36)
-                .background(themeStore.palette.primary, in: Capsule())
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(HrpPressableButtonStyle())
             .accessibilityIdentifier("worker_complaints_create_button")
         }
-    }
-
-    private var countsSummaryBar: some View {
-        HStack(spacing: 8) {
-            countTile(label: "Tổng", value: counts.total, tint: SemanticColors.textPrimary)
-            countTile(label: "Mới", value: counts.open, tint: SemanticColors.infoText)
-            countTile(label: "Đang xử lý", value: counts.inProgress, tint: SemanticColors.warningText)
-            countTile(label: "Đã xong", value: counts.resolved, tint: SemanticColors.successText)
-            countTile(label: "Từ chối", value: counts.rejected, tint: SemanticColors.dangerText)
-        }
-        .padding(10)
-        .hrpCardSurface(cornerRadius: HrpDesignTokens.radiusMD)
-        .accessibilityIdentifier("worker_complaints_counts_bar")
-    }
-
-    private func countTile(label: String, value: Int, tint: Color) -> some View {
-        VStack(spacing: 2) {
-            Text("\(value)")
-                .font(.subheadline.weight(.heavy).monospacedDigit())
-                .foregroundStyle(tint)
-            Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(SemanticColors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hrpCardSurface()
     }
 
     private var statusFilterBar: some View {
@@ -259,7 +225,7 @@ struct WorkerComplaintsView: View {
                     selectedStatusFilter = nil
                     triggerLoad(reset: true)
                 }
-                filterChip(title: "Mới tiếp nhận (\(counts.open))", selected: selectedStatusFilter == .open) {
+                filterChip(title: "Mới gửi (\(counts.open))", selected: selectedStatusFilter == .open) {
                     selectedStatusFilter = .open
                     triggerLoad(reset: true)
                 }
@@ -267,7 +233,7 @@ struct WorkerComplaintsView: View {
                     selectedStatusFilter = .inProgress
                     triggerLoad(reset: true)
                 }
-                filterChip(title: "Đã giải quyết (\(counts.resolved))", selected: selectedStatusFilter == .resolved) {
+                filterChip(title: "Đã xong (\(counts.resolved))", selected: selectedStatusFilter == .resolved) {
                     selectedStatusFilter = .resolved
                     triggerLoad(reset: true)
                 }
@@ -277,6 +243,7 @@ struct WorkerComplaintsView: View {
                 }
             }
         }
+        .accessibilityIdentifier("worker_complaints_filter_bar")
     }
 
     private func filterChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -285,17 +252,17 @@ struct WorkerComplaintsView: View {
             action()
         } label: {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.footnote.weight(.bold))
                 .foregroundStyle(selected ? .white : SemanticColors.textPrimary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 36)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 40)
                 .background(
                     selected ? themeStore.palette.primary : SemanticColors.surface,
                     in: Capsule()
                 )
                 .overlay(
                     Capsule()
-                        .stroke(selected ? themeStore.palette.primary : SemanticColors.borderSubtle, lineWidth: 0.8)
+                        .stroke(selected ? themeStore.palette.primary : SemanticColors.borderSubtle, lineWidth: 0.9)
                 )
         }
         .buttonStyle(HrpPressableButtonStyle())
@@ -368,7 +335,7 @@ struct WorkerComplaintsView: View {
             errorMessage = err.message
         } catch {
             guard !Task.isCancelled, token == loadToken else { return }
-            errorMessage = "Không thể tải danh sách khiếu nại lúc này."
+            errorMessage = "Không tải được danh sách lúc này. Bạn thử lại nhé."
         }
     }
 }
@@ -403,15 +370,12 @@ private struct WorkerComplaintCard: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text(item.complaintCode.nilIfEmpty ?? "KN")
-                        .font(.caption.weight(.heavy).monospaced())
-                        .foregroundStyle(themeStore.palette.primaryDark)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
-
+                    HrpStatusBadge(
+                        text: WorkerComplaintCategory.displayLabel(forRaw: item.category),
+                        containerColor: themeStore.palette.primaryLight,
+                        contentColor: themeStore.palette.primaryDark
+                    )
                     Spacer()
-
                     HrpStatusBadge(
                         text: WorkerComplaintStatus.displayLabel(forRaw: item.status),
                         containerColor: statusStyle.bg,
@@ -426,27 +390,18 @@ private struct WorkerComplaintCard: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
-                FlowWrapLayout(spacing: 6) {
+                if item.isHrBodOnly {
                     HrpStatusBadge(
-                        text: WorkerComplaintCategory.displayLabel(forRaw: item.category),
-                        containerColor: SemanticColors.surfaceMuted,
-                        contentColor: SemanticColors.textPrimary,
-                        borderColor: SemanticColors.borderSubtle
+                        text: "Gửi riêng cấp trên",
+                        icon: "lock.shield.fill",
+                        containerColor: SemanticColors.dangerBg,
+                        contentColor: SemanticColors.dangerText,
+                        borderColor: SemanticColors.dangerBorder
                     )
-
-                    if item.isHrBodOnly {
-                        HrpStatusBadge(
-                            text: "Bảo mật HR/BQT",
-                            icon: "lock.shield.fill",
-                            containerColor: SemanticColors.dangerBg,
-                            contentColor: SemanticColors.dangerText,
-                            borderColor: SemanticColors.dangerBorder
-                        )
-                    }
                 }
 
                 if let projectName = item.projectName {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "building.2")
                             .font(.caption2)
                             .foregroundStyle(SemanticColors.textMuted)
@@ -458,12 +413,21 @@ private struct WorkerComplaintCard: View {
                 }
 
                 HStack(spacing: 12) {
-                    Label("\(item.photoCount)", systemImage: "photo")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(SemanticColors.textSecondary)
-                    Label("\(item.messageCount)", systemImage: "bubble.left")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(SemanticColors.textSecondary)
+                    if let code = item.complaintCode.nilIfEmpty {
+                        Text(code)
+                            .font(.caption2.weight(.semibold).monospaced())
+                            .foregroundStyle(SemanticColors.textMuted)
+                    }
+                    if item.photoCount > 0 {
+                        Label("\(item.photoCount)", systemImage: "photo")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(SemanticColors.textSecondary)
+                    }
+                    if item.messageCount > 0 {
+                        Label("\(item.messageCount)", systemImage: "bubble.left")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(SemanticColors.textSecondary)
+                    }
                     Spacer()
                     Text(AttendanceDateUtils.formatTimestampVi(item.createdAt))
                         .font(.caption2.monospacedDigit())
@@ -502,6 +466,17 @@ private struct WorkerComplaintCreateSheet: View {
     @State private var idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
     @State private var lastAttemptFingerprint: String? = nil
 
+    private let categoryGridColumns: [GridItem] = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
+    private let photoGridColumns: [GridItem] = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
+
     private var remainingPhotoSlots: Int {
         max(0, WorkerComplaintContract.maxPhotos - attachedPhotos.count)
     }
@@ -509,50 +484,32 @@ private struct WorkerComplaintCreateSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    // 1. Category selector
-                    VStack(alignment: .leading, spacing: 8) {
-                        HrpSectionHeading(title: "Loại khiếu nại / phản ánh")
-                        FlowWrapLayout(spacing: 8) {
+                VStack(alignment: .leading, spacing: 16) {
+                    // 1. 2x2 Visual Category Cards
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Bạn cần hỗ trợ việc gì?")
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(SemanticColors.textPrimary)
+
+                        LazyVGrid(columns: categoryGridColumns, spacing: 10) {
                             ForEach(WorkerComplaintCategory.allCases) { cat in
-                                let selected = cat == category
-                                Button {
-                                    HapticsManager.selection()
-                                    category = cat
-                                    errorMessage = nil
-                                } label: {
-                                    Text(cat.displayLabel)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(selected ? .white : SemanticColors.textPrimary)
-                                        .padding(.horizontal, 12)
-                                        .frame(minHeight: 38)
-                                        .background(
-                                            selected ? themeStore.palette.primary : SemanticColors.surfaceMuted,
-                                            in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous)
-                                                .stroke(selected ? themeStore.palette.primary : SemanticColors.borderSubtle, lineWidth: 0.8)
-                                        )
-                                }
-                                .buttonStyle(HrpPressableButtonStyle())
-                                .disabled(submitting)
-                                .accessibilityIdentifier("complaint_category_\(cat.rawValue)")
+                                categoryCard(cat)
                             }
                         }
+
                         if category.forcesConfidentialToPm {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: "lock.shield.fill")
                                     .foregroundStyle(SemanticColors.dangerText)
-                                Text("Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR & Ban Điều hành.")
-                                    .font(.caption)
+                                Text("Chỉ gửi riêng cho cấp trên, Quản lý dự án không xem được.")
+                                    .font(.footnote.weight(.medium))
                                     .foregroundStyle(SemanticColors.dangerText)
                             }
-                            .padding(10)
+                            .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                            .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .stroke(SemanticColors.dangerBorder, lineWidth: 0.8)
                             )
                             .accessibilityIdentifier("complaint_pm_confidential_note")
@@ -561,14 +518,17 @@ private struct WorkerComplaintCreateSheet: View {
                     .padding(14)
                     .hrpCardSurface()
 
-                    // 2. Optional verified episode picker
+                    // 2. Optional work location picker
                     if !episodes.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            HrpSectionHeading(title: "Đợt làm việc liên quan (Tùy chọn)")
-                            Picker("Đợt làm việc", selection: $selectedEntryId) {
-                                Text("Không gắn đợt làm việc cụ thể").tag("")
+                            Text("Nơi bạn đang làm (không bắt buộc)")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(SemanticColors.textPrimary)
+
+                            Picker("Nơi làm việc", selection: $selectedEntryId) {
+                                Text("Không chọn").tag("")
                                 ForEach(episodes) { ep in
-                                    Text("\(ep.projectName) · \(ep.employeeCode) (\(AttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate)))")
+                                    Text("\(ep.projectName) (\(AttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate)))")
                                         .tag(ep.entryId)
                                 }
                             }
@@ -577,10 +537,10 @@ private struct WorkerComplaintCreateSheet: View {
                             .disabled(submitting)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                            .frame(minHeight: 46)
+                            .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
                             )
                         }
@@ -588,10 +548,12 @@ private struct WorkerComplaintCreateSheet: View {
                         .hrpCardSurface()
                     }
 
-                    // 3. Single content field (description; server auto-generates title)
+                    // 3. Single content field (NO title box)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            HrpSectionHeading(title: "Nội dung khiếu nại")
+                            Text("Kể ngắn gọn việc bạn gặp phải")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(SemanticColors.textPrimary)
                             Spacer()
                             Text("\(description.trimmingCharacters(in: .whitespacesAndNewlines).count)/\(WorkerComplaintContract.maxDescriptionLength)")
                                 .font(.caption2.monospacedDigit())
@@ -602,24 +564,24 @@ private struct WorkerComplaintCreateSheet: View {
                             TextEditor(text: $description)
                                 .disabled(submitting)
                                 .scrollContentBackground(.hidden)
-                                .font(.subheadline)
-                                .frame(minHeight: 130)
-                                .padding(8)
+                                .font(.body)
+                                .frame(minHeight: 132)
+                                .padding(10)
                                 .accessibilityIdentifier("complaint_description_input")
 
                             if description.isEmpty {
-                                Text("Mô tả chi tiết sự việc, thời gian, địa điểm liên quan (tối thiểu 10 ký tự)…")
+                                Text("Ví dụ: Ngày 15/12 tôi có đi làm nhưng chưa thấy tính công...")
                                     .font(.subheadline)
                                     .foregroundStyle(SemanticColors.textMuted)
-                                    .padding(.horizontal, 13)
-                                    .padding(.vertical, 16)
+                                    .padding(.horizontal, 15)
+                                    .padding(.vertical, 18)
                                     .allowsHitTesting(false)
                             }
                         }
-                        .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                                .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(SemanticColors.borderSubtle, lineWidth: 0.9)
                         )
                     }
                     .padding(14)
@@ -628,49 +590,50 @@ private struct WorkerComplaintCreateSheet: View {
                     // 4. Evidence photos (0..10)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            HrpSectionHeading(title: "Ảnh bằng chứng (\(attachedPhotos.count)/\(WorkerComplaintContract.maxPhotos))")
+                            Text("Thêm ảnh chụp (tối đa \(WorkerComplaintContract.maxPhotos) ảnh)")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(SemanticColors.textPrimary)
                             Spacer()
                             if processingPhotos {
                                 ProgressView().tint(themeStore.palette.primary)
+                            } else if !attachedPhotos.isEmpty {
+                                Text("\(attachedPhotos.count)/\(WorkerComplaintContract.maxPhotos)")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(themeStore.palette.primary)
                             }
                         }
 
-                        Text("Tối đa \(WorkerComplaintContract.maxPhotos) ảnh (JPG/PNG/WebP, tự động nén gọn trước khi tải lên).")
-                            .font(.caption)
-                            .foregroundStyle(SemanticColors.textSecondary)
-
                         if !attachedPhotos.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 10) {
-                                    ForEach(attachedPhotos) { photo in
-                                        ZStack(alignment: .topTrailing) {
-                                            if let img = photoThumbnailsById[photo.id] {
-                                                Image(uiImage: img)
-                                                    .resizable()
-                                                    .scaledToFill()
-                                                    .frame(width: 88, height: 88)
-                                                    .clipShape(RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                                                    .overlay(
-                                                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                                                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
-                                                    )
-                                            }
-                                            Button {
-                                                HapticsManager.selection()
-                                                attachedPhotos.removeAll { $0.id == photo.id }
-                                                photoThumbnailsById.removeValue(forKey: photo.id)
-                                            } label: {
-                                                Image(systemName: "xmark.circle.fill")
-                                                    .font(.title3)
-                                                    .foregroundStyle(.white, SemanticColors.dangerText)
-                                                    .padding(2)
-                                            }
-                                            .disabled(submitting)
-                                            .accessibilityLabel("Xóa ảnh")
+                            LazyVGrid(columns: photoGridColumns, spacing: 8) {
+                                ForEach(attachedPhotos) { photo in
+                                    ZStack(alignment: .topTrailing) {
+                                        if let img = photoThumbnailsById[photo.id] {
+                                            Image(uiImage: img)
+                                                .resizable()
+                                                .scaledToFill()
+                                                .frame(height: 92)
+                                                .frame(maxWidth: .infinity)
+                                                .clipped()
+                                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                                                )
                                         }
+                                        Button {
+                                            HapticsManager.selection()
+                                            attachedPhotos.removeAll { $0.id == photo.id }
+                                            photoThumbnailsById.removeValue(forKey: photo.id)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(.white, SemanticColors.dangerText)
+                                                .padding(4)
+                                        }
+                                        .disabled(submitting)
+                                        .accessibilityLabel("Xóa ảnh")
                                     }
                                 }
-                                .padding(.vertical, 2)
                             }
                         }
 
@@ -681,11 +644,11 @@ private struct WorkerComplaintCreateSheet: View {
                                     maxSelectionCount: remainingPhotoSlots,
                                     matching: .images
                                 ) {
-                                    Label("Chọn từ thư viện", systemImage: "photo.on.rectangle.angled")
-                                        .font(.caption.weight(.bold))
+                                    Label("Chọn ảnh từ máy", systemImage: "photo.on.rectangle.angled")
+                                        .font(.subheadline.weight(.bold))
                                         .foregroundStyle(themeStore.palette.primary)
-                                        .frame(maxWidth: .infinity, minHeight: 44)
-                                        .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                                        .frame(maxWidth: .infinity, minHeight: 48)
+                                        .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 }
                                 .disabled(submitting || processingPhotos)
                                 .accessibilityIdentifier("complaint_pick_photos_button")
@@ -696,13 +659,13 @@ private struct WorkerComplaintCreateSheet: View {
                                         showCameraSheet = true
                                     } label: {
                                         Label("Chụp ảnh", systemImage: "camera.fill")
-                                            .font(.caption.weight(.bold))
+                                            .font(.subheadline.weight(.bold))
                                             .foregroundStyle(SemanticColors.textPrimary)
                                             .padding(.horizontal, 14)
-                                            .frame(minHeight: 44)
-                                            .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                                            .frame(minHeight: 48)
+                                            .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
                                                     .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
                                             )
                                     }
@@ -718,13 +681,13 @@ private struct WorkerComplaintCreateSheet: View {
 
                     if let errorMessage {
                         Text(errorMessage)
-                            .font(.caption)
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(SemanticColors.dangerText)
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                            .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .stroke(SemanticColors.dangerBorder, lineWidth: 0.8)
                             )
                             .accessibilityIdentifier("complaint_create_error_box")
@@ -735,7 +698,7 @@ private struct WorkerComplaintCreateSheet: View {
             .background(themeStore.palette.background)
             .scrollDismissesKeyboard(.interactively)
             .dismissKeyboardOnTapOutside()
-            .navigationTitle("Gửi khiếu nại / phản ánh")
+            .navigationTitle("Gửi khiếu nại")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -749,12 +712,12 @@ private struct WorkerComplaintCreateSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         if submitting { ProgressView().tint(.white) }
-                        Text(submitting ? "Đang gửi khiếu nại…" : "Gửi khiếu nại")
-                            .font(.subheadline.weight(.bold))
+                        Text(submitting ? "Đang gửi…" : "Gửi ngay")
+                            .font(.body.weight(.bold))
                     }
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(HrpPressableButtonStyle())
                 .disabled(submitting || processingPhotos)
@@ -787,6 +750,59 @@ private struct WorkerComplaintCreateSheet: View {
         .accessibilityIdentifier("worker_complaint_create_sheet")
     }
 
+    private func categoryCard(_ cat: WorkerComplaintCategory) -> some View {
+        let selected = cat == category
+        let accentColor = cat.forcesConfidentialToPm ? SemanticColors.dangerText : themeStore.palette.primary
+        let accentBg = cat.forcesConfidentialToPm ? SemanticColors.dangerBg : themeStore.palette.primaryLight
+
+        return Button {
+            HapticsManager.selection()
+            category = cat
+            errorMessage = nil
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: cat.systemImage)
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(selected ? .white : accentColor)
+                        .frame(width: 34, height: 34)
+                        .background(selected ? accentColor : accentBg, in: Circle())
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(accentColor)
+                    }
+                }
+
+                Text(cat.displayLabel)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Text(cat.shortHint)
+                    .font(.caption)
+                    .foregroundStyle(SemanticColors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 102, alignment: .topLeading)
+            .background(
+                selected ? accentBg.opacity(0.55) : SemanticColors.surfaceMuted,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(selected ? accentColor : SemanticColors.borderSubtle, lineWidth: selected ? 2.0 : 0.8)
+            )
+        }
+        .buttonStyle(HrpPressableButtonStyle())
+        .disabled(submitting)
+        .accessibilityIdentifier("complaint_category_\(cat.rawValue)")
+    }
+
     @MainActor
     private func ingestPickedPhotos(_ items: [PhotosPickerItem]) async {
         processingPhotos = true
@@ -800,7 +816,7 @@ private struct WorkerComplaintCreateSheet: View {
             let nextIndex = attachedPhotos.count + 1
             do {
                 guard let rawData = try await item.loadTransferable(type: Data.self) else {
-                    errorMessage = "Không thể đọc ảnh đã chọn. Vui lòng thử ảnh khác."
+                    errorMessage = "Không đọc được ảnh này. Bạn chọn ảnh khác nhé."
                     continue
                 }
                 let result: (upload: WorkerComplaintPhotoUpload, preview: UIImage) = try await Task.detached(priority: .userInitiated) {
@@ -819,7 +835,7 @@ private struct WorkerComplaintCreateSheet: View {
                     photoThumbnailsById[result.upload.id] = result.preview
                 }
             } catch {
-                errorMessage = "Không thể xử lý ảnh đã chọn. Vui lòng chọn ảnh khác nhỏ hơn 10 MB."
+                errorMessage = "Không xử lý được ảnh này. Bạn chọn ảnh khác nhỏ hơn 10 MB nhé."
             }
         }
     }
@@ -846,7 +862,7 @@ private struct WorkerComplaintCreateSheet: View {
                     photoThumbnailsById[result.upload.id] = result.preview
                 }
             } catch {
-                errorMessage = "Không thể nén ảnh vừa chụp. Vui lòng chụp lại."
+                errorMessage = "Không lưu được ảnh vừa chụp. Bạn chụp lại nhé."
             }
         }
     }
@@ -892,7 +908,7 @@ private struct WorkerComplaintCreateSheet: View {
                 errorMessage = err.message
                 HapticsManager.error()
             } catch {
-                errorMessage = "Không thể gửi khiếu nại lúc này. Vui lòng thử lại."
+                errorMessage = "Chưa gửi được lúc này. Bạn thử bấm Gửi ngay lần nữa nhé."
                 HapticsManager.error()
             }
         }
@@ -929,8 +945,8 @@ private struct WorkerComplaintDetailSheet: View {
                 if loading && detail == nil {
                     VStack(spacing: 12) {
                         ProgressView().tint(themeStore.palette.primary)
-                        Text("Đang tải chi tiết khiếu nại…")
-                            .font(.footnote)
+                        Text("Đang tải chi tiết…")
+                            .font(.subheadline)
                             .foregroundStyle(SemanticColors.textSecondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -938,7 +954,7 @@ private struct WorkerComplaintDetailSheet: View {
                 } else if let errorMessage, detail == nil {
                     VStack(spacing: 12) {
                         Text(errorMessage)
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(SemanticColors.dangerText)
                             .multilineTextAlignment(.center)
                         Button("Thử lại") {
@@ -994,7 +1010,7 @@ private struct WorkerComplaintDetailSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let errorMessage {
                     Text(errorMessage)
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(SemanticColors.warningText)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1002,14 +1018,13 @@ private struct WorkerComplaintDetailSheet: View {
                 }
 
                 // Header card
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Text(d.complaintCode)
-                            .font(.caption.weight(.heavy).monospaced())
-                            .foregroundStyle(themeStore.palette.primaryDark)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
+                        HrpStatusBadge(
+                            text: WorkerComplaintCategory.displayLabel(forRaw: d.category),
+                            containerColor: themeStore.palette.primaryLight,
+                            contentColor: themeStore.palette.primaryDark
+                        )
                         Spacer()
                         HrpStatusBadge(
                             text: WorkerComplaintStatus.displayLabel(forRaw: d.status),
@@ -1023,34 +1038,28 @@ private struct WorkerComplaintDetailSheet: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(SemanticColors.textPrimary)
 
-                    FlowWrapLayout(spacing: 6) {
+                    if d.isHrBodOnly {
                         HrpStatusBadge(
-                            text: WorkerComplaintCategory.displayLabel(forRaw: d.category),
-                            containerColor: SemanticColors.surfaceMuted,
-                            contentColor: SemanticColors.textPrimary,
-                            borderColor: SemanticColors.borderSubtle
-                        )
-                        HrpStatusBadge(
-                            text: WorkerComplaintContract.formatRoutingTierVi(d.routingTier, isConfidentialToPm: d.isConfidentialToPm),
-                            icon: d.isHrBodOnly ? "lock.shield.fill" : nil,
-                            containerColor: d.isHrBodOnly ? SemanticColors.dangerBg : SemanticColors.infoBg,
-                            contentColor: d.isHrBodOnly ? SemanticColors.dangerText : SemanticColors.infoText,
-                            borderColor: d.isHrBodOnly ? SemanticColors.dangerBorder : SemanticColors.infoBorder
+                            text: "Gửi riêng cấp trên",
+                            icon: "lock.shield.fill",
+                            containerColor: SemanticColors.dangerBg,
+                            contentColor: SemanticColors.dangerText,
+                            borderColor: SemanticColors.dangerBorder
                         )
                     }
 
                     if let proj = d.projectName {
-                        metaRow("Dự án", value: proj)
+                        metaRow("Nơi làm việc", value: proj)
                     }
                     metaRow("Ngày gửi", value: AttendanceDateUtils.formatTimestampVi(d.createdAt))
                     if let resolvedAt = d.resolvedAt {
-                        metaRow("Hoàn tất lúc", value: AttendanceDateUtils.formatTimestampVi(resolvedAt))
+                        metaRow("Xong lúc", value: AttendanceDateUtils.formatTimestampVi(resolvedAt))
                     }
 
                     Divider().overlay(SemanticColors.borderSubtle.opacity(0.6))
 
                     Text(d.description)
-                        .font(.subheadline)
+                        .font(.body)
                         .foregroundStyle(SemanticColors.textPrimary)
                 }
                 .padding(14)
@@ -1062,7 +1071,7 @@ private struct WorkerComplaintDetailSheet: View {
                         HStack(spacing: 6) {
                             Image(systemName: "checkmark.seal.fill")
                                 .foregroundStyle(SemanticColors.successText)
-                            Text("Kết quả xử lý")
+                            Text("Kết quả từ công ty")
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(SemanticColors.successText)
                         }
@@ -1082,7 +1091,7 @@ private struct WorkerComplaintDetailSheet: View {
                 // Authenticated photo gallery
                 if !d.photos.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        HrpSectionHeading(title: "Ảnh bằng chứng (\(d.photos.count))")
+                        HrpSectionHeading(title: "Ảnh đã gửi (\(d.photos.count))")
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(d.photos) { photo in
@@ -1094,7 +1103,7 @@ private struct WorkerComplaintDetailSheet: View {
                                         }
                                     } label: {
                                         ZStack {
-                                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
                                                 .fill(SemanticColors.surfaceMuted)
                                                 .frame(width: 96, height: 96)
 
@@ -1103,7 +1112,7 @@ private struct WorkerComplaintDetailSheet: View {
                                                     .resizable()
                                                     .scaledToFill()
                                                     .frame(width: 96, height: 96)
-                                                    .clipShape(RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                             } else if loadingPhotoIds.contains(photo.photoId) {
                                                 ProgressView().tint(themeStore.palette.primary)
                                             } else {
@@ -1117,7 +1126,7 @@ private struct WorkerComplaintDetailSheet: View {
                                             }
                                         }
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
                                                 .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
                                         )
                                     }
@@ -1133,13 +1142,13 @@ private struct WorkerComplaintDetailSheet: View {
 
                 // 2-way PUBLIC messages
                 VStack(alignment: .leading, spacing: 10) {
-                    HrpSectionHeading(title: "Trao đổi phản hồi (\(d.publicMessages.count))")
+                    HrpSectionHeading(title: "Trao đổi với công ty (\(d.publicMessages.count))")
 
                     if d.publicMessages.isEmpty {
-                        Text("Chưa có phản hồi nào. Bộ phận phụ trách sẽ phản hồi trực tiếp tại đây.")
-                            .font(.caption)
+                        Text("Chưa có tin nhắn nào. Công ty sẽ trả lời bạn ngay tại đây.")
+                            .font(.subheadline)
                             .foregroundStyle(SemanticColors.textSecondary)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 4)
                     } else {
                         ForEach(d.publicMessages) { msg in
                             HStack {
@@ -1147,7 +1156,7 @@ private struct WorkerComplaintDetailSheet: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Text(msg.senderDisplayLabel)
-                                            .font(.caption2.weight(.bold))
+                                            .font(.caption.weight(.bold))
                                             .foregroundStyle(msg.isWorkerSender ? themeStore.palette.primaryDark : SemanticColors.textPrimary)
                                         Spacer(minLength: 8)
                                         Text(AttendanceDateUtils.formatTimestampVi(msg.createdAt))
@@ -1155,16 +1164,16 @@ private struct WorkerComplaintDetailSheet: View {
                                             .foregroundStyle(SemanticColors.textMuted)
                                     }
                                     Text(msg.body)
-                                        .font(.footnote)
+                                        .font(.subheadline)
                                         .foregroundStyle(SemanticColors.textPrimary)
                                 }
-                                .padding(10)
+                                .padding(12)
                                 .background(
                                     msg.isWorkerSender ? themeStore.palette.primaryLight : SemanticColors.surfaceMuted,
-                                    in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .stroke(msg.isWorkerSender ? themeStore.palette.primary.opacity(0.3) : SemanticColors.borderSubtle, lineWidth: 0.7)
                                 )
                                 if !msg.isWorkerSender { Spacer(minLength: 32) }
@@ -1190,7 +1199,7 @@ private struct WorkerComplaintDetailSheet: View {
         VStack(spacing: 6) {
             if let replyError {
                 Text(replyError)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(SemanticColors.dangerText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
@@ -1201,8 +1210,8 @@ private struct WorkerComplaintDetailSheet: View {
                     Image(systemName: "lock.fill")
                         .font(.caption)
                         .foregroundStyle(SemanticColors.textSecondary)
-                    Text("Khiếu nại đã đóng (\(WorkerComplaintStatus.displayLabel(forRaw: d.status))) — không thể gửi thêm phản hồi.")
-                        .font(.caption)
+                    Text("Khiếu nại này đã đóng (\(WorkerComplaintStatus.displayLabel(forRaw: d.status))), không thể nhắn thêm.")
+                        .font(.footnote)
                         .foregroundStyle(SemanticColors.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1211,14 +1220,14 @@ private struct WorkerComplaintDetailSheet: View {
                 .accessibilityIdentifier("complaint_reply_closed_notice")
             } else {
                 HStack(spacing: 8) {
-                    TextField("Nhập phản hồi bổ sung…", text: $replyText, axis: .vertical)
+                    TextField("Nhắn thêm cho công ty…", text: $replyText, axis: .vertical)
                         .lineLimit(1...4)
                         .disabled(sendingReply)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
                         )
                         .accessibilityIdentifier("complaint_reply_input")
@@ -1235,15 +1244,15 @@ private struct WorkerComplaintDetailSheet: View {
                             }
                         }
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 46, height: 46)
                         .background(
                             replyText.nilIfEmpty == nil ? SemanticColors.textMuted : themeStore.palette.primary,
-                            in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
                     }
                     .buttonStyle(HrpPressableButtonStyle())
                     .disabled(sendingReply || replyText.nilIfEmpty == nil)
-                    .accessibilityLabel("Gửi phản hồi")
+                    .accessibilityLabel("Gửi tin nhắn")
                     .accessibilityIdentifier("complaint_reply_send_button")
                 }
                 .padding(.horizontal, 16)
@@ -1259,11 +1268,11 @@ private struct WorkerComplaintDetailSheet: View {
     private func metaRow(_ label: String, value: String) -> some View {
         HStack {
             Text(label)
-                .font(.caption)
+                .font(.footnote)
                 .foregroundStyle(SemanticColors.textSecondary)
             Spacer()
             Text(value)
-                .font(.caption.weight(.semibold).monospacedDigit())
+                .font(.footnote.weight(.semibold).monospacedDigit())
                 .foregroundStyle(SemanticColors.textPrimary)
         }
     }
@@ -1316,7 +1325,7 @@ private struct WorkerComplaintDetailSheet: View {
             errorMessage = err.message
         } catch {
             loading = false
-            errorMessage = "Không thể tải chi tiết khiếu nại."
+            errorMessage = "Không tải được chi tiết khiếu nại."
         }
     }
 
@@ -1341,7 +1350,7 @@ private struct WorkerComplaintDetailSheet: View {
             if let decoded {
                 photoImagesById[photoId] = decoded
             } else {
-                photoErrorById[photoId] = "Không hiển thị được ảnh bằng chứng."
+                photoErrorById[photoId] = "Không mở được ảnh này."
             }
         } catch is CancellationError {
             return
@@ -1353,7 +1362,7 @@ private struct WorkerComplaintDetailSheet: View {
             }
             photoErrorById[photoId] = err.message
         } catch {
-            photoErrorById[photoId] = "Không tải được ảnh bằng chứng."
+            photoErrorById[photoId] = "Không tải được ảnh này."
         }
     }
 
@@ -1422,7 +1431,7 @@ private struct WorkerComplaintDetailSheet: View {
                     await loadDetail()
                 }
             } catch {
-                replyError = "Không thể gửi phản hồi lúc này."
+                replyError = "Chưa gửi được tin nhắn lúc này."
                 HapticsManager.error()
             }
         }
@@ -1448,12 +1457,12 @@ private struct ComplaintPhotoFullscreenSheet: View {
             VStack(spacing: 16) {
                 if loading {
                     ProgressView().tint(themeStore.palette.primary)
-                    Text("Đang tải ảnh bằng chứng…")
-                        .font(.footnote)
+                    Text("Đang tải ảnh…")
+                        .font(.subheadline)
                         .foregroundStyle(SemanticColors.textSecondary)
                 } else if let errorMessage {
                     Text(errorMessage)
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(SemanticColors.dangerText)
                         .multilineTextAlignment(.center)
                     Button("Thử lại", action: onRetry)
@@ -1464,17 +1473,17 @@ private struct ComplaintPhotoFullscreenSheet: View {
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 } else {
                     Text("Không hiển thị được ảnh.")
-                        .font(.footnote)
+                        .font(.subheadline)
                         .foregroundStyle(SemanticColors.textSecondary)
                 }
             }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(themeStore.palette.background)
-            .navigationTitle("Ảnh bằng chứng")
+            .navigationTitle("Ảnh đã gửi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -108,7 +108,7 @@ struct WorkerProfileView: View {
                                 Text("Giới thiệu bạn bè")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(SemanticColors.textPrimary)
-                                Text("Gửi thông tin người quen hoặc chia sẻ link tin tuyển dụng")
+                                Text("Gửi số điện thoại bạn bè hoặc chia sẻ link việc làm")
                                     .font(.caption)
                                     .foregroundStyle(SemanticColors.textSecondary)
                             }
@@ -134,10 +134,10 @@ struct WorkerProfileView: View {
                                 .frame(width: 34, height: 34)
                                 .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Khiếu nại / Phản ánh")
+                                Text("Khiếu nại của tôi")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(SemanticColors.textPrimary)
-                                Text("Gửi phản ánh kèm tối đa 10 ảnh, bảo mật khiếu nại QLDA")
+                                Text("Gửi phản ánh kèm ảnh chụp để công ty hỗ trợ nhanh")
                                     .font(.caption)
                                     .foregroundStyle(SemanticColors.textSecondary)
                             }

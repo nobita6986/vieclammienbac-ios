@@ -43,9 +43,27 @@ struct WorkerReferralsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                headerRow
-                referralCodeCard
-                countsBar
+                if let onBack {
+                    Button {
+                        HapticsManager.lightImpact()
+                        onBack()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.caption.weight(.bold))
+                            Text("Quay lại Hồ sơ")
+                                .font(.caption.weight(.bold))
+                        }
+                        .foregroundStyle(themeStore.palette.primary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(themeStore.palette.primaryLight, in: Capsule())
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_referrals_back_button")
+                }
+
+                referralHeroCard
                 directReferralFormCard
                 referredListSection
             }
@@ -63,68 +81,49 @@ struct WorkerReferralsView: View {
         .accessibilityIdentifier("worker_referrals_screen")
     }
 
-    private var headerRow: some View {
-        HStack(spacing: 8) {
-            if let onBack {
-                Button {
-                    HapticsManager.lightImpact()
-                    onBack()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left")
-                            .font(.caption.weight(.bold))
-                        Text("Hồ sơ")
-                            .font(.caption.weight(.bold))
-                    }
-                    .foregroundStyle(themeStore.palette.primary)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 36)
-                    .background(themeStore.palette.primaryLight, in: Capsule())
-                }
-                .buttonStyle(HrpPressableButtonStyle())
-                .accessibilityIdentifier("worker_referrals_back_button")
-            }
+    private var referralHeroCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Giới thiệu bạn bè")
+                .font(.title3.weight(.heavy))
+                .foregroundStyle(SemanticColors.textPrimary)
 
-            HrpSectionHeading(title: "Giới thiệu bạn bè")
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var referralCodeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Mã giới thiệu cá nhân")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(SemanticColors.textSecondary)
-                    if loading && referralCode.isEmpty {
-                        ProgressView().tint(themeStore.palette.primary)
-                    } else {
-                        Text(referralCode.nilIfEmpty ?? "Đang tải…")
-                            .font(.title3.weight(.heavy).monospaced())
-                            .foregroundStyle(themeStore.palette.primary)
-                            .accessibilityIdentifier("worker_referral_code_text")
-                    }
-                }
-                Spacer()
-                Image(systemName: "person.2.fill")
-                    .font(.title3)
-                    .foregroundStyle(themeStore.palette.primary)
-                    .frame(width: 42, height: 42)
-                    .background(themeStore.palette.primaryLight, in: Circle())
-            }
-
-            Text("Gửi mã hoặc chia sẻ link tin tuyển dụng cho bạn bè. Khi bạn bè đăng ký, hệ thống tự động ghi nhận và cập nhật tiến độ tại đây.")
-                .font(.caption)
+            Text("Gửi mã hoặc link việc làm cho người quen. Công ty sẽ liên hệ và báo kết quả ngay tại đây.")
+                .font(.subheadline)
                 .foregroundStyle(SemanticColors.textSecondary)
 
+            VStack(spacing: 4) {
+                Text("Mã giới thiệu của bạn")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                if loading && referralCode.isEmpty {
+                    ProgressView().tint(themeStore.palette.primary)
+                        .padding(.vertical, 6)
+                } else {
+                    Text(referralCode.nilIfEmpty ?? "Đang tải…")
+                        .font(.system(size: 28, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(themeStore.palette.primary)
+                        .minimumScaleFactor(0.8)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("worker_referral_code_text")
+                }
+            }
+            .padding(.vertical, 14)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .background(themeStore.palette.primaryLight.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(themeStore.palette.primary.opacity(0.3), lineWidth: 1)
+            )
+
             if !referralCode.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Button {
                         UIPasteboard.general.string = referralCode
                         HapticsManager.success()
                         copiedFeedback = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
                             copiedFeedback = false
                         }
                     } label: {
@@ -132,12 +131,12 @@ struct WorkerReferralsView: View {
                             copiedFeedback ? "Đã sao chép" : "Sao chép mã",
                             systemImage: copiedFeedback ? "checkmark.circle.fill" : "doc.on.doc"
                         )
-                        .font(.caption.weight(.bold))
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(copiedFeedback ? SemanticColors.successText : themeStore.palette.primary)
-                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .background(
                             copiedFeedback ? SemanticColors.successBg : themeStore.palette.primaryLight,
-                            in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
                     }
                     .buttonStyle(HrpPressableButtonStyle())
@@ -147,66 +146,42 @@ struct WorkerReferralsView: View {
                         ShareLink(
                             item: url,
                             subject: Text("Việc làm HRPartner"),
-                            message: Text("Tham khảo việc làm đang tuyển tại HRPartner qua mã giới thiệu \(referralCode):")
+                            message: Text("Xem việc làm đang tuyển tại HRPartner qua mã giới thiệu \(referralCode):")
                         ) {
                             Label("Chia sẻ link", systemImage: "square.and.arrow.up")
-                                .font(.caption.weight(.bold))
+                                .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity, minHeight: 42)
-                                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                         .accessibilityIdentifier("worker_referral_share_button")
                     }
                 }
             }
         }
-        .padding(14)
+        .padding(16)
         .hrpCardSurface()
     }
 
-    private var countsBar: some View {
-        HStack(spacing: 8) {
-            countTile(label: "Tổng", value: counts.total, tint: SemanticColors.textPrimary)
-            countTile(label: "Tiếp nhận", value: counts.submitted, tint: SemanticColors.infoText)
-            countTile(label: "Liên hệ", value: counts.contacting, tint: SemanticColors.warningText)
-            countTile(label: "Đi làm", value: counts.hired, tint: SemanticColors.successText)
-            countTile(label: "Chưa hợp", value: counts.notEligible, tint: SemanticColors.textMuted)
-        }
-        .padding(10)
-        .hrpCardSurface(cornerRadius: HrpDesignTokens.radiusMD)
-        .accessibilityIdentifier("worker_referrals_counts_bar")
-    }
-
-    private func countTile(label: String, value: Int, tint: Color) -> some View {
-        VStack(spacing: 2) {
-            Text("\(value)")
-                .font(.subheadline.weight(.heavy).monospacedDigit())
-                .foregroundStyle(tint)
-            Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(SemanticColors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
     private var directReferralFormCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HrpSectionHeading(title: "Giới thiệu nhanh người quen")
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Gửi thông tin bạn bè")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(SemanticColors.textPrimary)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Họ và tên bạn bè *")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(SemanticColors.textSecondary)
-                TextField("VD: Trần Văn B", text: $candidateName)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Tên bạn bè")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                TextField("Ví dụ: Trần Văn B", text: $candidateName)
                     .disabled(submitting)
+                    .font(.body)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .frame(minHeight: 48)
+                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.9)
                     )
                     .onChange(of: candidateName) { newVal in
                         formError = nil
@@ -215,19 +190,20 @@ struct WorkerReferralsView: View {
                     .accessibilityIdentifier("referral_candidate_name_input")
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Số điện thoại bạn bè *")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(SemanticColors.textSecondary)
-                TextField("VD: 0912345678", text: $candidatePhone)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Số điện thoại")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                TextField("Ví dụ: 0912345678", text: $candidatePhone)
                     .keyboardType(.phonePad)
                     .disabled(submitting)
+                    .font(.body)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .frame(minHeight: 48)
+                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.9)
                     )
                     .onChange(of: candidatePhone) { newVal in
                         formError = nil
@@ -237,12 +213,12 @@ struct WorkerReferralsView: View {
             }
 
             if !activeJobs.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Tin tuyển dụng quan tâm (Tùy chọn)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(SemanticColors.textSecondary)
-                    Picker("Tin tuyển dụng", selection: $selectedBriefId) {
-                        Text("Giới thiệu chung (chưa chọn tin)").tag("")
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Việc làm (không bắt buộc)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SemanticColors.textPrimary)
+                    Picker("Việc làm", selection: $selectedBriefId) {
+                        Text("Để công ty tư vấn việc phù hợp").tag("")
                         ForEach(activeJobs) { job in
                             Text("\(job.jobTitle) · \(job.projectName)")
                                 .tag(job.briefId)
@@ -253,28 +229,29 @@ struct WorkerReferralsView: View {
                     .disabled(submitting)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .frame(minHeight: 48)
+                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.9)
                     )
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Ghi chú (Tùy chọn)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(SemanticColors.textSecondary)
-                TextField("VD: Có kinh nghiệm đứng máy, đi làm được ngay", text: $note, axis: .vertical)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Ghi chú (không bắt buộc)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                TextField("Ví dụ: Đi làm được ngay, muốn làm ca ngày", text: $note, axis: .vertical)
                     .lineLimit(2...4)
                     .disabled(submitting)
+                    .font(.subheadline)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    .padding(.vertical, 12)
+                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.9)
                     )
                     .accessibilityIdentifier("referral_note_input")
             }
@@ -284,14 +261,14 @@ struct WorkerReferralsView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(SemanticColors.dangerText)
                     Text(formError)
-                        .font(.caption)
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(SemanticColors.dangerText)
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(SemanticColors.dangerBorder, lineWidth: 0.8)
                 )
                 .accessibilityIdentifier("referral_form_error_banner")
@@ -302,14 +279,14 @@ struct WorkerReferralsView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(SemanticColors.successText)
                     Text(formSuccess)
-                        .font(.caption.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(SemanticColors.successText)
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SemanticColors.successBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                .background(SemanticColors.successBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(SemanticColors.successBorder, lineWidth: 0.8)
                 )
                 .accessibilityIdentifier("referral_form_success_banner")
@@ -320,24 +297,36 @@ struct WorkerReferralsView: View {
             } label: {
                 HStack(spacing: 8) {
                     if submitting { ProgressView().tint(.white) }
-                    Text(submitting ? "Đang gửi giới thiệu…" : "Gửi thông tin giới thiệu")
-                        .font(.subheadline.weight(.bold))
+                    Text(submitting ? "Đang gửi…" : "Gửi giới thiệu")
+                        .font(.body.weight(.bold))
                 }
                 .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(HrpPressableButtonStyle())
             .disabled(submitting)
             .accessibilityIdentifier("referral_submit_button")
         }
-        .padding(14)
+        .padding(16)
         .hrpCardSurface()
     }
 
     private var referredListSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HrpSectionHeading(title: "Danh sách đã giới thiệu (\(total))")
+            HrpSectionHeading(title: "Bạn bè đã giới thiệu (\(total))")
+
+            if counts.total > 0 {
+                HStack(spacing: 8) {
+                    countTile(label: "Đã gửi", value: counts.submitted, tint: SemanticColors.infoText)
+                    countTile(label: "Đã liên hệ", value: counts.contacting, tint: SemanticColors.warningText)
+                    countTile(label: "Đã đi làm", value: counts.hired, tint: SemanticColors.successText)
+                    countTile(label: "Chưa phù hợp", value: counts.notEligible, tint: SemanticColors.textMuted)
+                }
+                .padding(12)
+                .hrpCardSurface(cornerRadius: 14)
+                .accessibilityIdentifier("worker_referrals_counts_bar")
+            }
 
             if loading && items.isEmpty {
                 ProgressView()
@@ -347,21 +336,21 @@ struct WorkerReferralsView: View {
             } else if let loadError, items.isEmpty {
                 VStack(spacing: 8) {
                     Text(loadError)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(SemanticColors.dangerText)
                         .multilineTextAlignment(.center)
                     Button("Thử lại") {
                         Task { await loadReferrals(reset: true) }
                     }
-                    .font(.caption.weight(.bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(themeStore.palette.primary)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity)
                 .hrpCardSurface()
             } else if items.isEmpty {
-                Text("Bạn chưa giới thiệu ứng viên nào. Hãy điền form phía trên hoặc chia sẻ link tin tuyển dụng cho bạn bè!")
-                    .font(.footnote)
+                Text("Chưa có ai được giới thiệu. Hãy nhập tên & số điện thoại bạn bè ở trên hoặc chia sẻ link cho người quen nhé.")
+                    .font(.subheadline)
                     .foregroundStyle(SemanticColors.textSecondary)
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -374,7 +363,7 @@ struct WorkerReferralsView: View {
 
                 if items.count < total {
                     HrpLoadMoreButton(
-                        title: "Tải thêm (\(items.count)/\(total))",
+                        title: "Xem thêm (\(items.count)/\(total))",
                         isLoading: loadingMore
                     ) {
                         Task { await loadReferrals(reset: false) }
@@ -383,6 +372,20 @@ struct WorkerReferralsView: View {
                 }
             }
         }
+    }
+
+    private func countTile(label: String, value: Int, tint: Color) -> some View {
+        VStack(spacing: 2) {
+            Text("\(value)")
+                .font(.subheadline.weight(.heavy).monospacedDigit())
+                .foregroundStyle(tint)
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(SemanticColors.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     @MainActor
@@ -427,7 +430,7 @@ struct WorkerReferralsView: View {
             }
             loadError = err.message
         } catch {
-            loadError = "Không thể tải danh sách giới thiệu lúc này."
+            loadError = "Không tải được danh sách giới thiệu lúc này."
         }
     }
 
@@ -466,8 +469,8 @@ struct WorkerReferralsView: View {
                 lastAttemptFingerprint = nil
                 idempotencyKey = PublicJobsContract.newIdempotencyKey()
                 formSuccess = res.idempotentReplay
-                    ? "Thông tin giới thiệu đã được ghi nhận trước đó cho \(res.referral.candidateName)."
-                    : "Đã ghi nhận giới thiệu \(res.referral.candidateName) (\(res.referral.candidatePhoneMasked)). Bộ phận tuyển dụng sẽ sớm liên hệ!"
+                    ? "Bạn đã gửi thông tin của \(res.referral.candidateName) trước đó rồi."
+                    : "Đã gửi thành công cho \(res.referral.candidateName) (\(res.referral.candidatePhoneMasked)). Công ty sẽ liên hệ sớm!"
                 HapticsManager.success()
                 await loadReferrals(reset: true)
             } catch is CancellationError {
@@ -480,7 +483,7 @@ struct WorkerReferralsView: View {
                 formError = err.message
                 HapticsManager.error()
             } catch {
-                formError = "Không thể gửi thông tin giới thiệu lúc này."
+                formError = "Chưa gửi được lúc này. Bạn thử lại nhé."
                 HapticsManager.error()
             }
         }
@@ -515,7 +518,7 @@ private struct WorkerReferralItemCard: View {
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(SemanticColors.textPrimary)
                     Text(item.candidatePhoneMasked)
-                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .font(.footnote.weight(.semibold).monospacedDigit())
                         .foregroundStyle(SemanticColors.textSecondary)
                 }
                 Spacer()
@@ -527,20 +530,8 @@ private struct WorkerReferralItemCard: View {
                 )
             }
 
-            HStack(spacing: 6) {
-                HrpStatusBadge(
-                    text: WorkerReferralContract.formatSourceModeVi(item.sourceMode),
-                    containerColor: themeStore.palette.primaryLight,
-                    contentColor: themeStore.palette.primaryDark
-                )
-                Spacer()
-                Text(AttendanceDateUtils.formatTimestampVi(item.createdAt))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(SemanticColors.textMuted)
-            }
-
             if let jobOrProject = [item.jobTitle, item.projectName].compactMap({ $0?.nilIfEmpty }).joined(separator: " · ").nilIfEmpty {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Image(systemName: "briefcase")
                         .font(.caption2)
                         .foregroundStyle(SemanticColors.textMuted)
@@ -556,6 +547,16 @@ private struct WorkerReferralItemCard: View {
                     .font(.caption)
                     .foregroundStyle(SemanticColors.textMuted)
                     .lineLimit(2)
+            }
+
+            HStack(spacing: 6) {
+                Text(WorkerReferralContract.formatSourceModeVi(item.sourceMode))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(themeStore.palette.primaryDark)
+                Spacer()
+                Text(AttendanceDateUtils.formatTimestampVi(item.createdAt))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(SemanticColors.textMuted)
             }
         }
         .padding(14)

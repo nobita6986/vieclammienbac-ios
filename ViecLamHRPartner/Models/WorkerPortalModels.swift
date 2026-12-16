@@ -572,8 +572,8 @@ enum AttendanceDateUtils {
 enum WorkerComplaintCategory: String, CaseIterable, Identifiable, Equatable {
     case attendance = "ATTENDANCE"
     case payrollAdvance = "PAYROLL_ADVANCE"
-    case projectManager = "PROJECT_MANAGER"
     case workplaceEnvironment = "WORKPLACE_ENVIRONMENT"
+    case projectManager = "PROJECT_MANAGER"
 
     var id: String { rawValue }
 
@@ -581,8 +581,26 @@ enum WorkerComplaintCategory: String, CaseIterable, Identifiable, Equatable {
         switch self {
         case .attendance: return "Chấm công"
         case .payrollAdvance: return "Lương & Ứng lương"
-        case .projectManager: return "Quản lý dự án"
         case .workplaceEnvironment: return "Môi trường làm việc"
+        case .projectManager: return "Quản lý dự án"
+        }
+    }
+
+    var shortHint: String {
+        switch self {
+        case .attendance: return "Thiếu công, sai giờ"
+        case .payrollAdvance: return "Sai lương, ứng tiền"
+        case .workplaceEnvironment: return "Xưởng, ăn ở, an toàn"
+        case .projectManager: return "Gửi riêng cấp trên"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .attendance: return "clock.badge.exclamationmark"
+        case .payrollAdvance: return "banknote"
+        case .workplaceEnvironment: return "building.2"
+        case .projectManager: return "lock.shield"
         }
     }
 
@@ -612,9 +630,9 @@ enum WorkerComplaintStatus: String, CaseIterable, Identifiable, Equatable {
 
     var displayLabel: String {
         switch self {
-        case .open: return "Mới tiếp nhận"
+        case .open: return "Mới gửi"
         case .inProgress: return "Đang xử lý"
-        case .resolved: return "Đã giải quyết"
+        case .resolved: return "Đã xong"
         case .rejected: return "Từ chối"
         }
     }
@@ -628,10 +646,10 @@ enum WorkerComplaintStatus: String, CaseIterable, Identifiable, Equatable {
     static func displayLabel(forRaw raw: String) -> String {
         let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         switch norm {
-        case "OPEN": return "Mới tiếp nhận"
+        case "OPEN": return "Mới gửi"
         case "IN_PROGRESS": return "Đang xử lý"
-        case "RESOLVED": return "Đã giải quyết"
-        case "REJECTED": return "Từ chối / Không đủ căn cứ"
+        case "RESOLVED": return "Đã xong"
+        case "REJECTED": return "Từ chối"
         default: return norm.isEmpty ? "Đang cập nhật" : norm
         }
     }
@@ -800,12 +818,12 @@ enum WorkerComplaintContract {
     static func formatRoutingTierVi(_ raw: String, isConfidentialToPm: Bool = false) -> String {
         let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if isConfidentialToPm || norm == "HR_BOD_ONLY" {
-            return "Bảo mật · Chỉ HR / Ban Quản trị"
+            return "Gửi riêng cấp trên"
         }
         if norm == "PROJECT_AND_HR" {
-            return "QLDA & Nhân sự"
+            return "Công ty hỗ trợ"
         }
-        return norm.isEmpty ? "Nhân sự" : norm
+        return norm.isEmpty ? "Công ty hỗ trợ" : norm
     }
 
     static func buildCreateMultipartParts(
@@ -1061,8 +1079,8 @@ enum WorkerReferralProgressStatus: String, CaseIterable, Identifiable, Equatable
 
     var displayLabel: String {
         switch self {
-        case .submitted: return "Đã tiếp nhận"
-        case .contacting: return "Đang liên hệ"
+        case .submitted: return "Đã gửi"
+        case .contacting: return "Đã liên hệ"
         case .hired: return "Đã đi làm"
         case .notEligible: return "Chưa phù hợp"
         }
@@ -1073,7 +1091,7 @@ enum WorkerReferralProgressStatus: String, CaseIterable, Identifiable, Equatable
         if let known = WorkerReferralProgressStatus(rawValue: norm) {
             return known.displayLabel
         }
-        return norm.isEmpty ? "Đã tiếp nhận" : norm
+        return norm.isEmpty ? "Đã gửi" : norm
     }
 }
 
@@ -1145,8 +1163,8 @@ enum WorkerReferralContract {
 
     static func formatSourceModeVi(_ raw: String) -> String {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
-        case "DIRECT_FORM": return "Form trực tiếp"
-        case "REFERRAL_LINK": return "Link giới thiệu"
+        case "DIRECT_FORM": return "Nhập trực tiếp"
+        case "REFERRAL_LINK": return "Qua link chia sẻ"
         default: return raw.nilIfEmpty ?? "Giới thiệu"
         }
     }

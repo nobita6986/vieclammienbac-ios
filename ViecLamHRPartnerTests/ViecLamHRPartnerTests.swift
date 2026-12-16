@@ -2253,17 +2253,29 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
     // 22. Worker Complaints: 4 active creation categories (OTHER read-only fallback), no title/is_confidential_to_pm sent, max 10 photos
     func testWorkerComplaintsForwardCompatDecodingPmLockMultipartAndValidation() async throws {
-        // 1) Strictly 4 active creation categories (no OTHER), OTHER still displays as "Khác" for existing records
+        // 1) Strictly 4 active creation categories (2x2 order, no OTHER), OTHER still displays as "Khác" for existing records
         XCTAssertEqual(
             WorkerComplaintCategory.allCases.map(\.rawValue),
-            ["ATTENDANCE", "PAYROLL_ADVANCE", "PROJECT_MANAGER", "WORKPLACE_ENVIRONMENT"]
+            ["ATTENDANCE", "PAYROLL_ADVANCE", "WORKPLACE_ENVIRONMENT", "PROJECT_MANAGER"]
         )
         XCTAssertFalse(WorkerComplaintCategory.allCases.map(\.rawValue).contains("OTHER"))
         XCTAssertEqual(WorkerComplaintCategory.displayLabel(forRaw: "OTHER"), "Khác")
+        for cat in WorkerComplaintCategory.allCases {
+            XCTAssertNotNil(UIImage(systemName: cat.systemImage), "Missing SF Symbol \(cat.systemImage) for \(cat.rawValue)")
+            XCTAssertFalse(cat.shortHint.isEmpty)
+        }
         XCTAssertTrue(WorkerComplaintCategory.projectManager.forcesConfidentialToPm)
         XCTAssertFalse(WorkerComplaintCategory.attendance.forcesConfidentialToPm)
         XCTAssertFalse(WorkerComplaintCategory.payrollAdvance.forcesConfidentialToPm)
         XCTAssertFalse(WorkerComplaintCategory.workplaceEnvironment.forcesConfidentialToPm)
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "OPEN"), "Mới gửi")
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "IN_PROGRESS"), "Đang xử lý")
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "RESOLVED"), "Đã xong")
+        XCTAssertEqual(WorkerComplaintStatus.displayLabel(forRaw: "REJECTED"), "Từ chối")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "SUBMITTED"), "Đã gửi")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "CONTACTING"), "Đã liên hệ")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "HIRED"), "Đã đi làm")
+        XCTAssertEqual(WorkerReferralProgressStatus.displayLabel(forRaw: "NOT_ELIGIBLE"), "Chưa phù hợp")
         XCTAssertTrue(WorkerComplaintStatus.isClosed(rawStatus: "RESOLVED"))
         XCTAssertTrue(WorkerComplaintStatus.isClosed(rawStatus: "REJECTED"))
         XCTAssertFalse(WorkerComplaintStatus.isClosed(rawStatus: "OPEN"))

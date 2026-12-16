@@ -534,7 +534,7 @@ private struct AccountMenuSheet: View {
                 (.workerEpisodes, "Lịch sử làm việc", "clock.arrow.circlepath", "menu_worker_history"),
                 (.workerPayroll, "Bảng lương", "wallet.pass.fill", "menu_worker_payroll"),
                 (.workerReferrals, "Giới thiệu bạn bè", "person.2.fill", "menu_worker_referrals"),
-                (.workerComplaints, "Khiếu nại / Phản ánh", "exclamationmark.bubble.fill", "menu_worker_complaints"),
+                (.workerComplaints, "Khiếu nại của tôi", "exclamationmark.bubble.fill", "menu_worker_complaints"),
                 (.workerProfile, "Hồ sơ NLĐ", "person.text.rectangle.fill", "menu_worker_profile")
             ]
         }
