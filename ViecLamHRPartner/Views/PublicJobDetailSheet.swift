@@ -219,6 +219,16 @@ struct PublicJobDetailSheet: View {
                         )
                     }
 
+                    if let phone = item.contactPhone?.nilIfEmpty {
+                        PublicJobContactRow(
+                            label: item.contactDisplayLabel,
+                            phoneDisplay: phone,
+                            telUrl: item.contactTelUrl,
+                            compact: false,
+                            callButtonId: "public_job_detail_contact_call"
+                        )
+                    }
+
                     FlowWrapLayout(spacing: 6) {
                         if let headcount = PublicJobsContract.formatHeadcount(item.general.expectedHeadcount) {
                             HrpStatusBadge(

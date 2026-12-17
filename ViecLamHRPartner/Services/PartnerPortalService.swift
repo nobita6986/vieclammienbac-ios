@@ -141,12 +141,31 @@ final class PartnerPortalService {
 
     func fetchFinanceOverview(
         projectId: String? = nil,
-        contractType: String = "all"
+        contractType: String = "all",
+        periodMode: String? = nil,
+        periodId: String? = nil,
+        month: String? = nil,
+        fromDate: String? = nil,
+        toDate: String? = nil
     ) async throws -> PartnerFinanceOverview {
         var comps = URLComponents()
         comps.path = "/api/partner/finance"
         var qItems = [URLQueryItem(name: "contract_type", value: contractType)]
         if let p = projectId?.nilIfEmpty { qItems.append(URLQueryItem(name: "project_id", value: p)) }
+        if let pid = Self.optionalCleanString(periodId) {
+            qItems.append(URLQueryItem(name: "period_id", value: pid))
+        } else if let pm = Self.optionalCleanString(periodMode)?.lowercased() {
+            qItems.append(URLQueryItem(name: "period_mode", value: pm))
+        } else if let m = Self.optionalCleanString(month) {
+            qItems.append(URLQueryItem(name: "month", value: m))
+        } else {
+            if let fd = Self.optionalCleanString(fromDate) {
+                qItems.append(URLQueryItem(name: "from_date", value: fd))
+            }
+            if let td = Self.optionalCleanString(toDate) {
+                qItems.append(URLQueryItem(name: "to_date", value: td))
+            }
+        }
         comps.queryItems = qItems
 
         let json = try await httpClient.getJson(comps.string ?? "/api/partner/finance", step: "partner_finance_overview")
@@ -155,6 +174,9 @@ final class PartnerPortalService {
         }
         let sum = (ov["summary"] as? [String: Any]) ?? [:]
         let partner = Self.parseFinancePartnerSummary(ov["partner"])
+        // Prefer overview.period_window per envelope convention; fall back to root if absent or null.
+        let periodWindow = Self.parseFinancePeriodWindow(ov["period_window"])
+            ?? Self.parseFinancePeriodWindow(json["period_window"])
         let vendorName = Self.optionalCleanString((ov["vendor"] as? [String: Any])?["display_name"]) ?? ""
         let ledgers = ((ov["sub_ledgers"] as? [[String: Any]]) ?? []).map { o in
             PartnerFinanceSubLedger(
@@ -170,7 +192,13 @@ final class PartnerPortalService {
                 overduePayableMinor: Self.optionalMinorString(o["overdue_payable_minor"]),
                 overdueEntryCount: Self.optionalInt(o["overdue_entry_count"]),
                 entryCount: (o["entry_count"] as? Int) ?? 0,
-                latestEffectiveDate: Self.optionalCleanString(o["latest_effective_date"])
+                latestEffectiveDate: Self.optionalCleanString(o["latest_effective_date"]),
+                openingBalanceMinor: Self.optionalMinorString(o["opening_balance_minor"]),
+                periodPayableMinor: Self.optionalMinorString(o["period_payable_minor"]),
+                periodPaidMinor: Self.optionalMinorString(o["period_paid_minor"]),
+                periodPaymentMinor: Self.optionalMinorString(o["period_payment_minor"]),
+                periodAdvanceOffsetMinor: Self.optionalMinorString(o["period_advance_offset_minor"]),
+                periodEntryCount: Self.optionalInt(o["period_entry_count"])
             )
         }
         let projects = ((ov["available_projects"] as? [[String: Any]]) ?? []).map { p in
@@ -195,6 +223,7 @@ final class PartnerPortalService {
         return PartnerFinanceOverview(
             vendorDisplayName: partner?.displayName.nilIfEmpty ?? vendorName,
             partner: partner,
+            periodWindow: periodWindow,
             summary: PartnerFinanceSummary(
                 payableMinor: Self.minorString(sum["payable_minor"]),
                 subLedgerAdvanceMinor: Self.minorString(sum["sub_ledger_advance_minor"]),
@@ -203,7 +232,10 @@ final class PartnerPortalService {
                 overduePayableMinor: Self.optionalMinorString(sum["overdue_payable_minor"]),
                 overdueEntryCount: Self.optionalInt(sum["overdue_entry_count"]),
                 subLedgerCount: (sum["sub_ledger_count"] as? Int) ?? ledgers.count,
-                hasAnyLedger: (sum["has_any_ledger"] as? Bool) ?? false
+                hasAnyLedger: (sum["has_any_ledger"] as? Bool) ?? false,
+                totalOpeningBalanceMinor: Self.optionalMinorString(sum["total_opening_balance_minor"]),
+                totalPeriodPayableMinor: Self.optionalMinorString(sum["total_period_payable_minor"]),
+                totalPeriodPaidMinor: Self.optionalMinorString(sum["total_period_paid_minor"])
             ),
             subLedgers: ledgers,
             availableProjects: projects,
@@ -377,6 +409,25 @@ final class PartnerPortalService {
             rows: rows,
             legacyRows: legacyRows
         )
+    }
+
+    private static func parseFinancePeriodWindow(_ raw: Any?) -> PartnerFinancePeriodWindow? {
+        guard let pw = raw as? [String: Any] else { return nil }
+        let window = PartnerFinancePeriodWindow(
+            mode: optionalCleanString(pw["mode"])?.lowercased(),
+            periodId: optionalCleanString(pw["period_id"]),
+            periodCode: optionalCleanString(pw["period_code"]),
+            label: optionalCleanString(pw["label"]),
+            startDate: optionalCleanString(pw["start_date"]),
+            endDate: optionalCleanString(pw["end_date"]),
+            status: optionalCleanString(pw["status"])?.uppercased(),
+            month: optionalCleanString(pw["month"])
+        )
+        guard window.mode != nil || window.periodId != nil || window.periodCode != nil
+            || window.label != nil || window.startDate != nil || window.month != nil else {
+            return nil
+        }
+        return window
     }
 
     private static func parseFinancePartnerSummary(_ raw: Any?) -> PartnerFinancePartnerSummary? {

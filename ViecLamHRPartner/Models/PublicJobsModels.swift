@@ -130,6 +130,61 @@ struct PublicJobItem: Equatable, Identifiable {
     let candidate: PublicJobCandidate
     let compensation: PublicJobCompensation
     let documents: PublicJobDocuments
+    let contactPhone: String?
+    let contactName: String?
+    let contactRole: String?
+
+    init(
+        id: String,
+        briefId: String,
+        publicSlug: String,
+        version: Int,
+        publishedAt: String,
+        updatedAt: String,
+        location: PublicJobLocation,
+        general: PublicJobGeneral,
+        candidate: PublicJobCandidate,
+        compensation: PublicJobCompensation,
+        documents: PublicJobDocuments,
+        contactPhone: String? = nil,
+        contactName: String? = nil,
+        contactRole: String? = nil
+    ) {
+        self.id = id
+        self.briefId = briefId
+        self.publicSlug = publicSlug
+        self.version = version
+        self.publishedAt = publishedAt
+        self.updatedAt = updatedAt
+        self.location = location
+        self.general = general
+        self.candidate = candidate
+        self.compensation = compensation
+        self.documents = documents
+        self.contactPhone = contactPhone
+        self.contactName = contactName
+        self.contactRole = contactRole
+    }
+
+    var contactDisplayLabel: String {
+        let cleanName = contactName?.nilIfEmpty
+        switch contactRole?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        case "PROJECT_MANAGER":
+            return cleanName.map { "QLDA · \($0)" } ?? "QLDA"
+        case "POSTER":
+            return cleanName ?? "Người đăng tin"
+        default:
+            return cleanName ?? "Liên hệ"
+        }
+    }
+
+    var contactTelUrl: URL? {
+        guard let phone = contactPhone?.nilIfEmpty else { return nil }
+        let digits = PublicJobsContract.dialableDigits(phone)
+        let digitCount = digits.filter(\.isNumber).count
+        guard digitCount >= 6 else { return nil }
+        return URL(string: "tel:\(digits)")
+    }
 
     var incomeRangeDisplay: String? {
         PublicJobsContract.formatIncomeRange(
@@ -495,13 +550,32 @@ enum PublicJobsContract {
         return "\(formatted) người"
     }
 
+    private static let phoneDisplaySeparators: Set<Character> = Set(" -.()\u{00A0}")
+
+    static func dialableDigits(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasLeadingPlus = trimmed.hasPrefix("+")
+        let body = hasLeadingPlus ? trimmed.dropFirst() : trimmed[...]
+        var digits = ""
+        for ch in body {
+            if ch.isASCII && ch.isNumber {
+                digits.append(ch)
+            } else if !phoneDisplaySeparators.contains(ch) {
+                return ""
+            }
+        }
+        guard !digits.isEmpty else { return "" }
+        return hasLeadingPlus ? "+\(digits)" : digits
+    }
+
     static func buildListPath(_ query: PublicJobsQuery) -> String {
         var comps = URLComponents()
         comps.path = "/api/public/jobs"
         var items: [URLQueryItem] = [
             URLQueryItem(name: "page", value: "\(max(1, query.page))"),
             URLQueryItem(name: "page_size", value: "\(min(max(1, query.pageSize), maxPageSize))"),
-            URLQueryItem(name: "sort", value: query.sort == sortPublishedDesc ? sortPublishedDesc : sortUpdatedDesc)
+            URLQueryItem(name: "sort", value: query.sort == sortPublishedDesc ? sortPublishedDesc : sortUpdatedDesc),
+            URLQueryItem(name: "include_contact", value: "true")
         ]
         if let q = query.q?.nilIfEmpty {
             items.append(URLQueryItem(name: "q", value: String(q.prefix(maxQueryLength))))
@@ -525,7 +599,15 @@ enum PublicJobsContract {
             items.append(URLQueryItem(name: "salary_advance_available", value: "true"))
         }
         comps.queryItems = items
-        return comps.string ?? "/api/public/jobs"
+        return comps.string ?? "/api/public/jobs?include_contact=true"
+    }
+
+    static func buildDetailPath(slug: String) -> String {
+        let cleanSlug = slug.trimmingCharacters(in: .whitespacesAndNewlines)
+        var comps = URLComponents()
+        comps.path = "/api/public/jobs/\(cleanSlug)"
+        comps.queryItems = [URLQueryItem(name: "include_contact", value: "true")]
+        return comps.string ?? "/api/public/jobs/\(cleanSlug)?include_contact=true"
     }
 
     static func buildQuickApplyPayload(
@@ -767,7 +849,10 @@ enum PublicJobsContract {
             general: general,
             candidate: candidate,
             compensation: compensation,
-            documents: documents
+            documents: documents,
+            contactPhone: (obj["contact_phone"] as? String)?.nilIfEmpty,
+            contactName: (obj["contact_name"] as? String)?.nilIfEmpty,
+            contactRole: (obj["contact_role"] as? String)?.nilIfEmpty?.uppercased()
         )
     }
 

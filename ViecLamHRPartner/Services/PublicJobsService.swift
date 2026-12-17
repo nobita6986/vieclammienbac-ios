@@ -21,8 +21,8 @@ final class PublicJobsService {
                 message: "Đường dẫn tin tuyển dụng không hợp lệ."
             )
         }
-        let cleanSlug = slug.trimmingCharacters(in: .whitespacesAndNewlines)
-        let json = try await httpClient.getJson("/api/public/jobs/\(cleanSlug)", step: "public_job_detail")
+        let path = PublicJobsContract.buildDetailPath(slug: slug)
+        let json = try await httpClient.getJson(path, step: "public_job_detail")
         return try PublicJobsContract.parseDetailEnvelope(json)
     }
 
