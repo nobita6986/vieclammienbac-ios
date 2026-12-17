@@ -2,6 +2,15 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+enum WorkerComplaintsCopy {
+    static let screenTitle = "Kiến nghị - Khiếu nại"
+    static let quickSelectPrompt = "Chọn vấn đề bạn cần gửi để công ty hỗ trợ:"
+
+    static func quickCategoryIdentifier(_ category: WorkerComplaintCategory) -> String {
+        "worker_complaint_quick_category_\(category.rawValue)"
+    }
+}
+
 struct WorkerComplaintsView: View {
     let workerService: WorkerPortalService
     var initialComplaintId: String? = nil
@@ -22,7 +31,7 @@ struct WorkerComplaintsView: View {
     @State private var loadTask: Task<Void, Never>? = nil
     @State private var loadToken: Int = 0
 
-    @State private var createSheetOpen: Bool = false
+    @State private var createCategory: WorkerComplaintCategory? = nil
     @State private var pendingCreatedComplaintId: String? = nil
     @State private var selectedComplaintId: String? = nil
 
@@ -101,6 +110,12 @@ struct WorkerComplaintsView: View {
                         .font(.subheadline)
                         .foregroundStyle(SemanticColors.textSecondary)
                         .multilineTextAlignment(.center)
+                        if selectedStatusFilter == nil {
+                            Text("Chọn một mục ở trên để gửi.")
+                                .font(.caption)
+                                .foregroundStyle(SemanticColors.textMuted)
+                                .multilineTextAlignment(.center)
+                        }
                     }
                     .padding(24)
                     .frame(maxWidth: .infinity)
@@ -152,13 +167,14 @@ struct WorkerComplaintsView: View {
         .onChange(of: initialComplaintId) { _ in
             consumeInitialDeepLink()
         }
-        .sheet(isPresented: $createSheetOpen, onDismiss: {
+        .sheet(item: $createCategory, onDismiss: {
             if let cid = pendingCreatedComplaintId {
                 pendingCreatedComplaintId = nil
                 selectedComplaintId = cid
             }
-        }) {
+        }) { selected in
             WorkerComplaintCreateSheet(
+                initialCategory: selected,
                 workerService: workerService,
                 episodes: episodes,
                 onSessionExpired: onSessionExpired,
@@ -188,30 +204,22 @@ struct WorkerComplaintsView: View {
 
     private var heroHeaderCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Khiếu nại của tôi")
+            Text(WorkerComplaintsCopy.screenTitle)
                 .font(.title3.weight(.heavy))
                 .foregroundStyle(SemanticColors.textPrimary)
 
-            Text("Gặp vấn đề về chấm công, lương hay công việc? Gửi ngay để công ty hỗ trợ.")
+            Text(WorkerComplaintsCopy.quickSelectPrompt)
                 .font(.subheadline)
                 .foregroundStyle(SemanticColors.textSecondary)
 
-            Button {
+            WorkerComplaintCategoryGrid(
+                selectedCategory: nil,
+                showConfidentialCue: true,
+                identifierFor: WorkerComplaintsCopy.quickCategoryIdentifier
+            ) { cat in
                 HapticsManager.lightImpact()
-                createSheetOpen = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.body.weight(.bold))
-                    Text("Gửi khiếu nại")
-                        .font(.body.weight(.bold))
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                createCategory = cat
             }
-            .buttonStyle(HrpPressableButtonStyle())
-            .accessibilityIdentifier("worker_complaints_create_button")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -463,7 +471,118 @@ private struct WorkerComplaintCard: View {
     }
 }
 
-private struct WorkerComplaintCreateSheet: View {
+private struct WorkerComplaintCategoryTile: View {
+    let category: WorkerComplaintCategory
+    let isSelected: Bool
+    var showConfidentialCue: Bool = false
+    var isDisabled: Bool = false
+    let accessibilityId: String
+    let action: () -> Void
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
+        let accentColor = category.forcesConfidentialToPm ? SemanticColors.dangerText : themeStore.palette.primary
+        let accentBg = category.forcesConfidentialToPm ? SemanticColors.dangerBg : themeStore.palette.primaryLight
+
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: category.systemImage)
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(isSelected ? .white : accentColor)
+                        .frame(width: 34, height: 34)
+                        .background(isSelected ? accentColor : accentBg, in: Circle())
+                    Spacer(minLength: 4)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(accentColor)
+                    } else if showConfidentialCue && category.forcesConfidentialToPm {
+                        Image(systemName: "lock.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(accentColor)
+                            .padding(5)
+                            .background(accentBg, in: Circle())
+                            .accessibilityLabel("Gửi riêng Ban Giám đốc")
+                    }
+                }
+
+                Text(category.displayLabel)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(SemanticColors.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(category.shortHint)
+                    .font(.caption)
+                    .foregroundStyle(category.forcesConfidentialToPm ? accentColor : SemanticColors.textSecondary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 104, maxHeight: .infinity, alignment: .topLeading)
+            .background(
+                isSelected ? accentBg.opacity(0.55) : SemanticColors.surfaceMuted,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? accentColor : SemanticColors.borderSubtle, lineWidth: isSelected ? 2.0 : 0.8)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HrpPressableButtonStyle())
+        .disabled(isDisabled)
+        .accessibilityIdentifier(accessibilityId)
+    }
+}
+
+private struct WorkerComplaintCategoryGrid: View {
+    let selectedCategory: WorkerComplaintCategory?
+    var showConfidentialCue: Bool = false
+    var isDisabled: Bool = false
+    let identifierFor: (WorkerComplaintCategory) -> String
+    let onSelect: (WorkerComplaintCategory) -> Void
+
+    private var rows: [[WorkerComplaintCategory]] {
+        let all = WorkerComplaintCategory.allCases
+        return stride(from: 0, to: all.count, by: 2).map { Array(all[$0..<min($0 + 2, all.count)]) }
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 10) {
+                    ForEach(row) { cat in
+                        WorkerComplaintCategoryTile(
+                            category: cat,
+                            isSelected: selectedCategory == cat,
+                            showConfidentialCue: showConfidentialCue,
+                            isDisabled: isDisabled,
+                            accessibilityId: identifierFor(cat)
+                        ) {
+                            onSelect(cat)
+                        }
+                    }
+                    if row.count == 1 {
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+struct WorkerComplaintCreateSheet: View {
+    let initialCategory: WorkerComplaintCategory
     let workerService: WorkerPortalService
     let episodes: [WorkerComplaintEpisodeOption]
     let onSessionExpired: () -> Void
@@ -472,7 +591,8 @@ private struct WorkerComplaintCreateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var themeStore: ThemeStore
 
-    @State private var category: WorkerComplaintCategory = .attendance
+    @State private var category: WorkerComplaintCategory
+    @State private var isChangingCategory: Bool = false
     @State private var selectedEntryId: String = ""
     @State private var description: String = ""
     @State private var attachedPhotos: [WorkerComplaintPhotoUpload] = []
@@ -486,10 +606,20 @@ private struct WorkerComplaintCreateSheet: View {
     @State private var idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
     @State private var lastAttemptFingerprint: String? = nil
 
-    private let categoryGridColumns: [GridItem] = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10)
-    ]
+    init(
+        initialCategory: WorkerComplaintCategory,
+        workerService: WorkerPortalService,
+        episodes: [WorkerComplaintEpisodeOption],
+        onSessionExpired: @escaping () -> Void,
+        onCreated: @escaping (WorkerComplaintDetail) -> Void
+    ) {
+        self.initialCategory = initialCategory
+        self.workerService = workerService
+        self.episodes = episodes
+        self.onSessionExpired = onSessionExpired
+        self.onCreated = onCreated
+        _category = State(initialValue: initialCategory)
+    }
 
     private let photoGridColumns: [GridItem] = [
         GridItem(.flexible(), spacing: 8),
@@ -505,38 +635,8 @@ private struct WorkerComplaintCreateSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    // 1. 2x2 Visual Category Cards
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Bạn cần hỗ trợ việc gì?")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(SemanticColors.textPrimary)
-
-                        LazyVGrid(columns: categoryGridColumns, spacing: 10) {
-                            ForEach(WorkerComplaintCategory.allCases) { cat in
-                                categoryCard(cat)
-                            }
-                        }
-
-                        if category.forcesConfidentialToPm {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "lock.shield.fill")
-                                    .foregroundStyle(SemanticColors.dangerText)
-                                Text("Chỉ gửi riêng cho cấp trên, Quản lý dự án không xem được.")
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(SemanticColors.dangerText)
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(SemanticColors.dangerBorder, lineWidth: 0.8)
-                            )
-                            .accessibilityIdentifier("complaint_pm_confidential_note")
-                        }
-                    }
-                    .padding(14)
-                    .hrpCardSurface()
+                    // 1. Compact selected category with expandable 2x2 picker
+                    selectedCategorySection
 
                     // 2. Optional work location picker
                     if !episodes.isEmpty {
@@ -770,57 +870,96 @@ private struct WorkerComplaintCreateSheet: View {
         .accessibilityIdentifier("worker_complaint_create_sheet")
     }
 
-    private func categoryCard(_ cat: WorkerComplaintCategory) -> some View {
-        let selected = cat == category
-        let accentColor = cat.forcesConfidentialToPm ? SemanticColors.dangerText : themeStore.palette.primary
-        let accentBg = cat.forcesConfidentialToPm ? SemanticColors.dangerBg : themeStore.palette.primaryLight
+    private var selectedCategorySection: some View {
+        let accentColor = category.forcesConfidentialToPm ? SemanticColors.dangerText : themeStore.palette.primary
+        let accentBg = category.forcesConfidentialToPm ? SemanticColors.dangerBg : themeStore.palette.primaryLight
 
-        return Button {
-            HapticsManager.selection()
-            category = cat
-            errorMessage = nil
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: cat.systemImage)
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(selected ? .white : accentColor)
-                        .frame(width: 34, height: 34)
-                        .background(selected ? accentColor : accentBg, in: Circle())
-                    Spacer()
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(accentColor)
-                    }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: category.systemImage)
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(accentColor, in: Circle())
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(category.displayLabel)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(SemanticColors.textPrimary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(category.shortHint)
+                        .font(.caption)
+                        .foregroundStyle(category.forcesConfidentialToPm ? accentColor : SemanticColors.textSecondary)
+                        .lineLimit(1)
                 }
 
-                Text(cat.displayLabel)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(SemanticColors.textPrimary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 6)
 
-                Text(cat.shortHint)
-                    .font(.caption)
-                    .foregroundStyle(SemanticColors.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                Button {
+                    HapticsManager.selection()
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isChangingCategory.toggle()
+                    }
+                } label: {
+                    Text(isChangingCategory ? "Đóng" : "Đổi")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(accentColor)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(SemanticColors.surface, in: Capsule())
+                        .overlay(Capsule().stroke(accentColor.opacity(0.45), lineWidth: 0.9))
+                }
+                .buttonStyle(HrpPressableButtonStyle())
+                .disabled(submitting)
+                .layoutPriority(1)
+                .accessibilityIdentifier("complaint_change_category_button")
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 102, alignment: .topLeading)
-            .background(
-                selected ? accentBg.opacity(0.55) : SemanticColors.surfaceMuted,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(accentBg.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(selected ? accentColor : SemanticColors.borderSubtle, lineWidth: selected ? 2.0 : 0.8)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(accentColor, lineWidth: 1.5)
             )
+            .accessibilityIdentifier("complaint_selected_category_row")
+
+            if isChangingCategory {
+                WorkerComplaintCategoryGrid(
+                    selectedCategory: category,
+                    showConfidentialCue: true,
+                    isDisabled: submitting,
+                    identifierFor: { "complaint_category_\($0.rawValue)" }
+                ) { cat in
+                    HapticsManager.selection()
+                    category = cat
+                    errorMessage = nil
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isChangingCategory = false
+                    }
+                }
+            }
+
+            if category.forcesConfidentialToPm {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lock.shield.fill")
+                        .foregroundStyle(SemanticColors.dangerText)
+                    Text("Chỉ gửi riêng cho cấp trên, Quản lý dự án không xem được.")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(SemanticColors.dangerText)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(SemanticColors.dangerBorder, lineWidth: 0.8)
+                )
+                .accessibilityIdentifier("complaint_pm_confidential_note")
+            }
         }
-        .buttonStyle(HrpPressableButtonStyle())
-        .disabled(submitting)
-        .accessibilityIdentifier("complaint_category_\(cat.rawValue)")
+        .padding(14)
+        .hrpCardSurface()
     }
 
     @MainActor

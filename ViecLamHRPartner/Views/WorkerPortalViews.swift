@@ -134,7 +134,7 @@ struct WorkerProfileView: View {
                                 .frame(width: 34, height: 34)
                                 .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Khiếu nại của tôi")
+                                Text(WorkerComplaintsCopy.screenTitle)
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(SemanticColors.textPrimary)
                                 Text("Gửi phản ánh kèm ảnh chụp để công ty hỗ trợ nhanh")

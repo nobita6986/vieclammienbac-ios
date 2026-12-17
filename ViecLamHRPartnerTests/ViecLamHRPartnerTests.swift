@@ -3432,4 +3432,41 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(sumOverdue.overduePayableMinor, "1000000")
         XCTAssertEqual(sumOverdue.overdueEntryCount, 2)
     }
+
+    // 28. Worker complaints rename, quick-select 4 categories & create sheet initialCategory wiring
+    @MainActor
+    func testWorkerComplaintsQuickSelectCopyCategoriesAndCreateSheetInit() {
+        XCTAssertEqual(WorkerComplaintsCopy.screenTitle, "Kiến nghị - Khiếu nại")
+        XCTAssertFalse(WorkerComplaintsCopy.quickSelectPrompt.isEmpty)
+
+        let categories = WorkerComplaintCategory.allCases
+        XCTAssertEqual(
+            categories.map(\.rawValue),
+            ["ATTENDANCE", "PAYROLL_ADVANCE", "WORKPLACE_ENVIRONMENT", "PROJECT_MANAGER"]
+        )
+        XCTAssertEqual(Set(categories.map(\.id)).count, 4)
+
+        let service = WorkerPortalService(httpClient: makeMockClient())
+        for cat in categories {
+            XCTAssertEqual(cat.forcesConfidentialToPm, cat == .projectManager)
+            XCTAssertEqual(
+                WorkerComplaintsCopy.quickCategoryIdentifier(cat),
+                "worker_complaint_quick_category_\(cat.rawValue)"
+            )
+            XCTAssertNotNil(UIImage(systemName: cat.systemImage))
+
+            let sheet = WorkerComplaintCreateSheet(
+                initialCategory: cat,
+                workerService: service,
+                episodes: [],
+                onSessionExpired: {},
+                onCreated: { _ in }
+            )
+            XCTAssertEqual(sheet.initialCategory, cat)
+            XCTAssertEqual(sheet.initialCategory.id, cat.rawValue)
+        }
+
+        XCTAssertNotNil(UIImage(systemName: "lock.fill"))
+        XCTAssertNotNil(UIImage(systemName: "checkmark.circle.fill"))
+    }
 }
