@@ -1620,6 +1620,10 @@ private struct WorkerComplaintDetailSheet: View {
                 .font(.footnote)
                 .foregroundStyle(SemanticColors.textPrimary)
 
+            Text("Lưu ý: Mỗi khiếu nại chỉ được gửi Ban Giám đốc xem xét 1 lần, kết luận của Ban Giám đốc là kết luận cuối cùng.")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SemanticColors.warningText)
+
             if !appealComposerOpen {
                 Button {
                     HapticsManager.lightImpact()
