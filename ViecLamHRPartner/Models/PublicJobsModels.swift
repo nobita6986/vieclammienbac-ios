@@ -182,7 +182,7 @@ struct PublicJobItem: Equatable, Identifiable {
         guard let phone = contactPhone?.nilIfEmpty else { return nil }
         let digits = PublicJobsContract.dialableDigits(phone)
         let digitCount = digits.filter(\.isNumber).count
-        guard digitCount >= 3 else { return nil }
+        guard digitCount >= 6 else { return nil }
         return URL(string: "tel:\(digits)")
     }
 
@@ -550,10 +550,20 @@ enum PublicJobsContract {
         return "\(formatted) người"
     }
 
+    private static let phoneDisplaySeparators: Set<Character> = Set(" -.()\u{00A0}")
+
     static func dialableDigits(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasLeadingPlus = trimmed.hasPrefix("+")
-        let digits = trimmed.filter { $0.isASCII && $0.isNumber }
+        let body = hasLeadingPlus ? trimmed.dropFirst() : trimmed[...]
+        var digits = ""
+        for ch in body {
+            if ch.isASCII && ch.isNumber {
+                digits.append(ch)
+            } else if !phoneDisplaySeparators.contains(ch) {
+                return ""
+            }
+        }
         guard !digits.isEmpty else { return "" }
         return hasLeadingPlus ? "+\(digits)" : digits
     }

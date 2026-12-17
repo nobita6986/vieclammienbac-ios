@@ -174,8 +174,9 @@ final class PartnerPortalService {
         }
         let sum = (ov["summary"] as? [String: Any]) ?? [:]
         let partner = Self.parseFinancePartnerSummary(ov["partner"])
-        // Prefer overview.period_window per envelope convention; fall back to root if absent.
-        let periodWindow = Self.parseFinancePeriodWindow(ov["period_window"] ?? json["period_window"])
+        // Prefer overview.period_window per envelope convention; fall back to root if absent or null.
+        let periodWindow = Self.parseFinancePeriodWindow(ov["period_window"])
+            ?? Self.parseFinancePeriodWindow(json["period_window"])
         let vendorName = Self.optionalCleanString((ov["vendor"] as? [String: Any])?["display_name"]) ?? ""
         let ledgers = ((ov["sub_ledgers"] as? [[String: Any]]) ?? []).map { o in
             PartnerFinanceSubLedger(

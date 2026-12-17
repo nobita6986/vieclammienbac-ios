@@ -594,11 +594,12 @@ struct PublicJobContactRow: View {
                     }
                     .foregroundStyle(SemanticColors.successText)
                     .padding(.horizontal, compact ? 10 : 12)
-                    .frame(minHeight: compact ? 32 : 38)
+                    .frame(minHeight: compact ? 40 : 44)
                     .background(SemanticColors.successBg, in: Capsule())
                     .overlay(Capsule().stroke(SemanticColors.successBorder, lineWidth: 0.8))
                 }
                 .buttonStyle(HrpPressableButtonStyle())
+                .layoutPriority(1)
                 .accessibilityIdentifier(callButtonId)
             } else {
                 Text(phoneDisplay)

@@ -628,7 +628,7 @@ struct PartnerWorkersView: View {
 
             Spacer()
 
-            Text("Trang \(page) / \(totalPages)")
+            Text("Trang \(min(page, totalPages)) / \(totalPages)")
                 .font(.caption.weight(.bold).monospacedDigit())
                 .foregroundStyle(SemanticColors.textPrimary)
                 .accessibilityIdentifier("partner_workers_page_indicator")
@@ -667,23 +667,33 @@ struct PartnerWorkersView: View {
     private func load() async {
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        var willClamp = false
+        defer {
+            if !Task.isCancelled && !willClamp {
+                loading = false
+            }
+        }
         do {
             let loaded = try await partnerService.fetchWorkers(page: page, search: searchQuery.nilIfEmpty)
-            workersPage = loaded
+            guard !Task.isCancelled else { return }
             let resolvedTotalPages = PartnerWorkersPagination.totalPages(total: loaded.total, pageSize: loaded.pageSize)
-            if loaded.items.isEmpty && loaded.total > 0 && page > resolvedTotalPages {
+            if resolvedTotalPages > 0 && page > resolvedTotalPages {
+                willClamp = true
                 page = resolvedTotalPages
+                return
             }
+            workersPage = loaded
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
+            guard !Task.isCancelled else { return }
             if err.isSessionExpired {
                 onSessionExpired()
                 return
             }
             errorMessage = err.message
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = "Không thể tải danh sách NLĐ."
         }
     }

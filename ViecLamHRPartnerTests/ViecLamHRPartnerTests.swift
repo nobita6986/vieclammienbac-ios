@@ -3023,8 +3023,11 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(detailPath, "/api/public/jobs/cong-ty-a?include_contact=true")
 
         XCTAssertEqual(PublicJobsContract.dialableDigits("+84 912-345.678"), "+84912345678")
+        XCTAssertEqual(PublicJobsContract.dialableDigits("(024) 3825\u{00A0}1234"), "02438251234")
         XCTAssertEqual(PublicJobsContract.dialableDigits("0912 345 678"), "0912345678")
-        XCTAssertEqual(PublicJobsContract.dialableDigits("abc+12+34"), "1234")
+        XCTAssertEqual(PublicJobsContract.dialableDigits("abc+12+34"), "")
+        XCTAssertEqual(PublicJobsContract.dialableDigits("++84912345678"), "")
+        XCTAssertEqual(PublicJobsContract.dialableDigits("0912\n345678"), "")
         XCTAssertEqual(PublicJobsContract.dialableDigits("---"), "")
 
         let baseItem: [String: Any] = [
@@ -3099,6 +3102,13 @@ final class ViecLamHRPartnerTests: XCTestCase {
         otherRoleItem["contact_phone"] = "0901234567"
         otherRoleItem["contact_role"] = "FUTURE_ROLE"
         XCTAssertEqual(try PublicJobsContract.parseJobItem(otherRoleItem).contactDisplayLabel, "Liên hệ")
+
+        // Masked, malformed, or too-short (<6 digits) phones must never produce a tel: URL
+        for invalidPhone in ["0912***678", "09****1234", "+84 912***678", "0912xxx678", "0912•••678", "113***", "12345"] {
+            var maskedItem = baseItem
+            maskedItem["contact_phone"] = invalidPhone
+            XCTAssertNil(try PublicJobsContract.parseJobItem(maskedItem).contactTelUrl, "Expected nil tel URL for \(invalidPhone)")
+        }
 
         // Forbidden internal keys stay intact and rejected even alongside valid contact_phone
         XCTAssertTrue(PublicJobsContract.forbiddenInternalKeys.contains("manager_phone"))
@@ -3257,6 +3267,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
             if windowPlacement == "overview" {
                 overview["period_window"] = periodWindow
             } else if windowPlacement == "root" {
+                overview["period_window"] = NSNull()
                 root["period_window"] = periodWindow
             }
             root["overview"] = overview
