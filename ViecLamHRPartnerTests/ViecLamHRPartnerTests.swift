@@ -3011,4 +3011,414 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(appealBody["reason"] as? String, "Bảng công tháng 12 vẫn thiếu 1 ca đêm của tôi.")
         XCTAssertEqual(appealBody["idempotency_key"] as? String, "appeal-key-abcdef123456")
     }
+
+    // 25. Public jobs include_contact=true URL building, contact parsing (present/absent) & forbidden keys intact
+    func testPublicJobsIncludeContactUrlBuildingAndParsingAndForbiddenKeys() async throws {
+        let listPath = PublicJobsContract.buildListPath(PublicJobsQuery(q: "compal", page: 2, pageSize: 10))
+        let listComps = try XCTUnwrap(URLComponents(string: listPath))
+        XCTAssertEqual(listComps.path, "/api/public/jobs")
+        XCTAssertTrue(listComps.queryItems?.contains(where: { $0.name == "include_contact" && $0.value == "true" }) == true)
+
+        let detailPath = PublicJobsContract.buildDetailPath(slug: "  cong-ty-a  ")
+        XCTAssertEqual(detailPath, "/api/public/jobs/cong-ty-a?include_contact=true")
+
+        XCTAssertEqual(PublicJobsContract.dialableDigits("+84 912-345.678"), "+84912345678")
+        XCTAssertEqual(PublicJobsContract.dialableDigits("0912 345 678"), "0912345678")
+        XCTAssertEqual(PublicJobsContract.dialableDigits("abc+12+34"), "1234")
+        XCTAssertEqual(PublicJobsContract.dialableDigits("---"), "")
+
+        let baseItem: [String: Any] = [
+            "id": "job-1",
+            "brief_id": "brief-1",
+            "public_slug": "cong-ty-a",
+            "version": 1,
+            "published_at": "2026-12-10T00:00:00Z",
+            "updated_at": "2026-12-10T00:00:00Z",
+            "location": [
+                "province_code": "VP",
+                "province_name": "Vĩnh Phúc",
+                "industrial_park_code": "BT1",
+                "industrial_park_name": "KCN Bá Thiện 1"
+            ],
+            "general": [
+                "customer_name": "Công Ty A",
+                "job_description": "Lắp ráp",
+                "shift_pattern": "TWO_SHIFTS",
+                "labor_types": []
+            ],
+            "candidate": [:],
+            "compensation": [:],
+            "documents": [:]
+        ]
+
+        // Absent contact fields -> nil (older server compatibility)
+        let absent = try PublicJobsContract.parseJobItem(baseItem)
+        XCTAssertNil(absent.contactPhone)
+        XCTAssertNil(absent.contactName)
+        XCTAssertNil(absent.contactRole)
+        XCTAssertNil(absent.contactTelUrl)
+        XCTAssertEqual(absent.contactDisplayLabel, "Liên hệ")
+
+        // Explicit null / whitespace contact fields -> nil
+        var nullItem = baseItem
+        nullItem["contact_phone"] = NSNull()
+        nullItem["contact_name"] = "   "
+        nullItem["contact_role"] = NSNull()
+        let parsedNull = try PublicJobsContract.parseJobItem(nullItem)
+        XCTAssertNil(parsedNull.contactPhone)
+        XCTAssertNil(parsedNull.contactName)
+        XCTAssertNil(parsedNull.contactRole)
+
+        // Role labels & tel: URL
+        var pmItem = baseItem
+        pmItem["contact_phone"] = "0912 345 678"
+        pmItem["contact_name"] = "Nguyễn Văn A"
+        pmItem["contact_role"] = "project_manager"
+        let parsedPm = try PublicJobsContract.parseJobItem(pmItem)
+        XCTAssertEqual(parsedPm.contactPhone, "0912 345 678")
+        XCTAssertEqual(parsedPm.contactName, "Nguyễn Văn A")
+        XCTAssertEqual(parsedPm.contactRole, "PROJECT_MANAGER")
+        XCTAssertEqual(parsedPm.contactDisplayLabel, "QLDA · Nguyễn Văn A")
+        XCTAssertEqual(parsedPm.contactTelUrl?.absoluteString, "tel:0912345678")
+
+        pmItem["contact_name"] = NSNull()
+        XCTAssertEqual(try PublicJobsContract.parseJobItem(pmItem).contactDisplayLabel, "QLDA")
+
+        var posterItem = baseItem
+        posterItem["contact_phone"] = "+84 988.111.222"
+        posterItem["contact_name"] = "Trần Thị B"
+        posterItem["contact_role"] = "POSTER"
+        let parsedPoster = try PublicJobsContract.parseJobItem(posterItem)
+        XCTAssertEqual(parsedPoster.contactDisplayLabel, "Trần Thị B")
+        XCTAssertEqual(parsedPoster.contactTelUrl?.absoluteString, "tel:+84988111222")
+
+        posterItem["contact_name"] = NSNull()
+        XCTAssertEqual(try PublicJobsContract.parseJobItem(posterItem).contactDisplayLabel, "Người đăng tin")
+
+        var otherRoleItem = baseItem
+        otherRoleItem["contact_phone"] = "0901234567"
+        otherRoleItem["contact_role"] = "FUTURE_ROLE"
+        XCTAssertEqual(try PublicJobsContract.parseJobItem(otherRoleItem).contactDisplayLabel, "Liên hệ")
+
+        // Forbidden internal keys stay intact and rejected even alongside valid contact_phone
+        XCTAssertTrue(PublicJobsContract.forbiddenInternalKeys.contains("manager_phone"))
+        XCTAssertTrue(PublicJobsContract.forbiddenInternalKeys.contains("manager_name"))
+        var leaked = otherRoleItem
+        leaked["manager_phone"] = "0999999999"
+        XCTAssertThrowsError(try PublicJobsContract.parseJobItem(leaked)) { err in
+            XCTAssertEqual((err as? PortalApiError)?.backendCode, "PUBLIC_JOBS_FORBIDDEN_FIELD")
+        }
+
+        // Service sends include_contact=true on both list and detail endpoints
+        var wireItem = baseItem
+        wireItem["contact_phone"] = "0912345678"
+        wireItem["contact_name"] = "Lê C"
+        wireItem["contact_role"] = "CONTACT"
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/public/jobs" {
+                let body: [String: Any] = [
+                    "schema_version": 1,
+                    "data": [
+                        "items": [wireItem],
+                        "pagination": ["page": 1, "page_size": 12, "total_count": 1, "total_pages": 1],
+                        "facets": ["total_published_count": 1, "provinces": [], "industrial_parks": [], "labor_types": []]
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: body))
+            }
+            if path == "/api/public/jobs/cong-ty-a" {
+                let body: [String: Any] = [
+                    "schema_version": 1,
+                    "data": [
+                        "match_status": "EXACT",
+                        "canonical_slug": "cong-ty-a",
+                        "item": wireItem,
+                        "related_items": []
+                    ]
+                ]
+                return (200, [:], try JSONSerialization.data(withJSONObject: body))
+            }
+            return (404, [:], Data())
+        }
+
+        let service = PublicJobsService(httpClient: makeMockClient())
+        let listRes = try await service.fetchPublicJobs()
+        XCTAssertEqual(listRes.items.first?.contactPhone, "0912345678")
+        XCTAssertEqual(listRes.items.first?.contactDisplayLabel, "Lê C")
+
+        let detailRes = try await service.fetchPublicJobDetail(slug: "cong-ty-a")
+        XCTAssertEqual(detailRes.item.contactPhone, "0912345678")
+
+        let captured = MockURLProtocol.capturedRequests
+        XCTAssertEqual(captured.count, 2)
+        for req in captured {
+            let items = URLComponents(url: req.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertTrue(items.contains(where: { $0.name == "include_contact" && $0.value == "true" }))
+        }
+    }
+
+    // 26. PartnerWorkersPagination totalPages and displayRange math
+    func testPartnerWorkersPaginationMath() {
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: 0, pageSize: 20), 1)
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: -5, pageSize: 20), 1)
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: 10, pageSize: 0), 1)
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: 1, pageSize: 20), 1)
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: 20, pageSize: 20), 1)
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: 21, pageSize: 20), 2)
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: 40, pageSize: 20), 2)
+        XCTAssertEqual(PartnerWorkersPagination.totalPages(total: 41, pageSize: 20), 3)
+
+        let r1 = PartnerWorkersPagination.displayRange(page: 1, pageSize: 20, total: 45, itemCount: 20)
+        XCTAssertEqual(r1?.start, 1)
+        XCTAssertEqual(r1?.end, 20)
+
+        let r2 = PartnerWorkersPagination.displayRange(page: 2, pageSize: 20, total: 45, itemCount: 20)
+        XCTAssertEqual(r2?.start, 21)
+        XCTAssertEqual(r2?.end, 40)
+
+        let r3 = PartnerWorkersPagination.displayRange(page: 3, pageSize: 20, total: 45, itemCount: 5)
+        XCTAssertEqual(r3?.start, 41)
+        XCTAssertEqual(r3?.end, 45)
+
+        XCTAssertNil(PartnerWorkersPagination.displayRange(page: 1, pageSize: 20, total: 0, itemCount: 0))
+        XCTAssertNil(PartnerWorkersPagination.displayRange(page: 4, pageSize: 20, total: 45, itemCount: 0))
+        XCTAssertNil(PartnerWorkersPagination.displayRange(page: 4, pageSize: 20, total: 45, itemCount: 1))
+    }
+
+    // 27. Partner finance overview query params, additive parsing, filter/sort & filtered summary recomputation
+    @MainActor
+    func testPartnerFinanceOverviewPeriodParamsAdditiveParsingFilterSortAndSummary() async throws {
+        let periodId = "11111111-2222-4333-8444-555555555555"
+        var windowPlacement = "overview"
+
+        MockURLProtocol.handler = { req in
+            guard req.url?.path == "/api/partner/finance" else {
+                return (404, [:], Data())
+            }
+            let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+            let mode = query.first(where: { $0.name == "period_mode" })?.value
+            let isAll = mode == "all"
+            let periodWindow: [String: Any] = [
+                "mode": isAll ? "all" : "current",
+                "period_id": isAll ? NSNull() : periodId,
+                "period_code": isAll ? NSNull() : "2026-12",
+                "label": isAll ? "Tất cả kỳ" : "Kỳ 12/2026",
+                "start_date": isAll ? NSNull() : "2026-12-01",
+                "end_date": isAll ? NSNull() : "2026-12-31",
+                "status": isAll ? NSNull() : "OPEN",
+                "month": NSNull()
+            ]
+            var overview: [String: Any] = [
+                "vendor": ["vendor_id": "v1", "display_name": "Vendor A"],
+                "summary": [
+                    "payable_minor": "15000000",
+                    "sub_ledger_advance_minor": "9000000",
+                    "shared_advance_balance_minor": "500000",
+                    "shared_advance_movement_count": 1,
+                    "overdue_payable_minor": "2000000",
+                    "overdue_entry_count": 1,
+                    "sub_ledger_count": 1,
+                    "has_any_ledger": true,
+                    "total_opening_balance_minor": "1000000",
+                    "total_period_payable_minor": "6000000",
+                    "total_period_paid_minor": "4000000"
+                ],
+                "sub_ledgers": [[
+                    "book_key": "bk-1",
+                    "ledger_scope": "PROJECT_ACCOUNTANT",
+                    "project_id": "p1",
+                    "project_display_name": "Dự Án A",
+                    "contract_type": "SEASONAL",
+                    "current_balance_minor": "3000000",
+                    "balance_direction": "PAYABLE",
+                    "payable_minor": "3000000",
+                    "advance_minor": "0",
+                    "overdue_payable_minor": "2000000",
+                    "overdue_entry_count": 1,
+                    "entry_count": 4,
+                    "opening_balance_minor": "1000000",
+                    "period_payable_minor": "6000000",
+                    "period_paid_minor": "4000000",
+                    "period_payment_minor": "3500000",
+                    "period_advance_offset_minor": "500000",
+                    "period_entry_count": 3
+                ]],
+                "periods": [[
+                    "period_id": periodId,
+                    "period_code": "2026-12",
+                    "label": "Kỳ 12/2026",
+                    "start_date": "2026-12-01",
+                    "end_date": "2026-12-31",
+                    "status": "OPEN"
+                ]]
+            ]
+            var root: [String: Any] = ["ok": true]
+            if windowPlacement == "overview" {
+                overview["period_window"] = periodWindow
+            } else if windowPlacement == "root" {
+                root["period_window"] = periodWindow
+            }
+            root["overview"] = overview
+            return (200, [:], try JSONSerialization.data(withJSONObject: root))
+        }
+
+        let service = PartnerPortalService(httpClient: makeMockClient())
+
+        // 1. ViewModel defaults to period_mode=current, then switches to all and specific period_id
+        let vm = PartnerFinanceViewModel(partnerService: service)
+        await vm.loadCurrentTab()
+        let qCurrent = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(qCurrent.contains(where: { $0.name == "period_mode" && $0.value == "current" }))
+        XCTAssertFalse(qCurrent.contains(where: { $0.name == "period_id" }))
+        XCTAssertEqual(vm.overview?.periodWindow?.mode, "current")
+        XCTAssertEqual(vm.overview?.periodWindow?.label, "Kỳ 12/2026")
+        XCTAssertEqual(vm.overview?.summary.totalOpeningBalanceMinor, "1000000")
+        XCTAssertEqual(vm.overview?.summary.totalPeriodPayableMinor, "6000000")
+        XCTAssertEqual(vm.overview?.summary.totalPeriodPaidMinor, "4000000")
+        let firstLedger = try XCTUnwrap(vm.overview?.subLedgers.first)
+        XCTAssertTrue(firstLedger.hasPeriodMetrics)
+        XCTAssertEqual(firstLedger.openingBalanceMinor, "1000000")
+        XCTAssertEqual(firstLedger.periodPayableMinor, "6000000")
+        XCTAssertEqual(firstLedger.periodPaidMinor, "4000000")
+        XCTAssertEqual(firstLedger.periodPaymentMinor, "3500000")
+        XCTAssertEqual(firstLedger.periodAdvanceOffsetMinor, "500000")
+        XCTAssertEqual(firstLedger.periodEntryCount, 3)
+        XCTAssertFalse(vm.isAllTimeOverview)
+
+        await vm.selectOverviewPeriod(.all)
+        let qAll = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(qAll.contains(where: { $0.name == "period_mode" && $0.value == "all" }))
+        XCTAssertTrue(vm.isAllTimeOverview)
+
+        await vm.selectOverviewPeriod(.period(periodId))
+        let qPeriod = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(qPeriod.contains(where: { $0.name == "period_id" && $0.value == periodId }))
+        XCTAssertFalse(qPeriod.contains(where: { $0.name == "period_mode" }))
+        XCTAssertFalse(vm.isAllTimeOverview)
+
+        // 2. Service handles period_id precedence, month, from_date/to_date, and root-level period_window
+        windowPlacement = "root"
+        let rootOv = try await service.fetchFinanceOverview(periodMode: "current", periodId: periodId)
+        XCTAssertEqual(rootOv.periodWindow?.periodId, periodId)
+        let qPrecedence = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(qPrecedence.contains(where: { $0.name == "period_id" && $0.value == periodId }))
+        XCTAssertFalse(qPrecedence.contains(where: { $0.name == "period_mode" }))
+
+        _ = try await service.fetchFinanceOverview(month: "2026-11")
+        let qMonth = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(qMonth.contains(where: { $0.name == "month" && $0.value == "2026-11" }))
+
+        _ = try await service.fetchFinanceOverview(fromDate: "2026-11-01", toDate: "2026-11-30")
+        let qRange = URLComponents(url: try XCTUnwrap(MockURLProtocol.capturedRequests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(qRange.contains(where: { $0.name == "from_date" && $0.value == "2026-11-01" }))
+        XCTAssertTrue(qRange.contains(where: { $0.name == "to_date" && $0.value == "2026-11-30" }))
+
+        windowPlacement = "none"
+        let noWindowOv = try await service.fetchFinanceOverview()
+        XCTAssertNil(noWindowOv.periodWindow)
+
+        // 3. Filter, sort & filtered summary recomputation (including >2^53 Decimal precision)
+        let lZeroB = PartnerFinanceSubLedger(
+            bookKey: "zero-b", ledgerScope: "PROJECT_ACCOUNTANT", projectId: "zb",
+            projectDisplayName: "Beta Zero", contractType: "SEASONAL",
+            currentBalanceMinor: "0", balanceDirection: "BALANCED",
+            payableMinor: "0", advanceMinor: "0", entryCount: 1, latestEffectiveDate: nil
+        )
+        let lZeroA = PartnerFinanceSubLedger(
+            bookKey: "zero-a", ledgerScope: "PROJECT_ACCOUNTANT", projectId: "za",
+            projectDisplayName: "Alpha Zero", contractType: "SEASONAL",
+            currentBalanceMinor: "0", balanceDirection: "BALANCED",
+            payableMinor: "0", advanceMinor: "0", entryCount: 1, latestEffectiveDate: nil
+        )
+        let lPaySmall = PartnerFinanceSubLedger(
+            bookKey: "pay-small", ledgerScope: "PROJECT_ACCOUNTANT", projectId: "ps",
+            projectDisplayName: "Beta Pay", contractType: "OFFICIAL",
+            currentBalanceMinor: "5000000", balanceDirection: "PAYABLE",
+            payableMinor: "5000000", advanceMinor: "0", entryCount: 1, latestEffectiveDate: nil,
+            openingBalanceMinor: "100", periodPayableMinor: "9007199254740993", periodPaidMinor: "50"
+        )
+        let lPayTie = PartnerFinanceSubLedger(
+            bookKey: "pay-tie", ledgerScope: "PROJECT_ACCOUNTANT", projectId: "pt",
+            projectDisplayName: "Alpha Pay", contractType: "OFFICIAL",
+            currentBalanceMinor: "5000000", balanceDirection: "PAYABLE",
+            payableMinor: "5000000", advanceMinor: "0", entryCount: 1, latestEffectiveDate: nil,
+            openingBalanceMinor: "200", periodPayableMinor: "1", periodPaidMinor: "25"
+        )
+        let lAdvance = PartnerFinanceSubLedger(
+            bookKey: "adv", ledgerScope: "PROJECT_ACCOUNTANT", projectId: "ad",
+            projectDisplayName: "Gamma Adv", contractType: "SEASONAL",
+            currentBalanceMinor: "-9000000", balanceDirection: "ADVANCE",
+            payableMinor: "0", advanceMinor: "9000000", entryCount: 1, latestEffectiveDate: nil,
+            openingBalanceMinor: "-500", periodPayableMinor: "0", periodPaidMinor: "0"
+        )
+        let lOverdue = PartnerFinanceSubLedger(
+            bookKey: "od", ledgerScope: "PROJECT_ACCOUNTANT", projectId: "od",
+            projectDisplayName: "Zeta Overdue", contractType: "SEASONAL",
+            currentBalanceMinor: "1000000", balanceDirection: "PAYABLE",
+            payableMinor: "1000000", advanceMinor: "0",
+            overduePayableMinor: "1000000", overdueEntryCount: 2,
+            entryCount: 2, latestEffectiveDate: nil,
+            openingBalanceMinor: "0", periodPayableMinor: "1000000", periodPaidMinor: "0"
+        )
+        let allLedgers = [lZeroB, lPaySmall, lZeroA, lAdvance, lPayTie, lOverdue]
+        XCTAssertFalse(lZeroA.hasPeriodMetrics)
+
+        let sortedAll = PartnerFinanceOverviewHelper.filterAndSort(allLedgers, filter: .all)
+        XCTAssertEqual(sortedAll.map(\.bookKey), ["od", "adv", "pay-tie", "pay-small", "zero-a", "zero-b"])
+
+        let sortedNonZero = PartnerFinanceOverviewHelper.filterAndSort(allLedgers, filter: .nonzero)
+        XCTAssertEqual(sortedNonZero.map(\.bookKey), ["od", "adv", "pay-tie", "pay-small"])
+
+        let sortedPayable = PartnerFinanceOverviewHelper.filterAndSort(allLedgers, filter: .payable)
+        XCTAssertEqual(sortedPayable.map(\.bookKey), ["od", "pay-tie", "pay-small"])
+
+        let sortedOverdue = PartnerFinanceOverviewHelper.filterAndSort(allLedgers, filter: .overdue)
+        XCTAssertEqual(sortedOverdue.map(\.bookKey), ["od"])
+
+        let sampleOverview = PartnerFinanceOverview(
+            vendorDisplayName: "Vendor A",
+            summary: PartnerFinanceSummary(
+                payableMinor: "11000000",
+                subLedgerAdvanceMinor: "9000000",
+                sharedAdvanceBalanceMinor: "500000",
+                sharedAdvanceMovementCount: 1,
+                overduePayableMinor: "1000000",
+                overdueEntryCount: 2,
+                subLedgerCount: allLedgers.count,
+                hasAnyLedger: true,
+                totalOpeningBalanceMinor: "-200",
+                totalPeriodPayableMinor: "9007199255740994",
+                totalPeriodPaidMinor: "75"
+            ),
+            subLedgers: allLedgers,
+            availableProjects: []
+        )
+
+        let sumAll = PartnerFinanceOverviewHelper.displaySummary(
+            overview: sampleOverview, filteredLedgers: sortedAll, filter: .all
+        )
+        XCTAssertEqual(sumAll.payableMinor, "11000000")
+        XCTAssertEqual(sumAll.subLedgerAdvanceMinor, "9000000")
+        XCTAssertEqual(sumAll.sharedAdvanceBalanceMinor, "500000")
+
+        let sumPayable = PartnerFinanceOverviewHelper.displaySummary(
+            overview: sampleOverview, filteredLedgers: [lPaySmall, lPayTie], filter: .payable
+        )
+        XCTAssertEqual(sumPayable.payableMinor, "10000000")
+        XCTAssertEqual(sumPayable.subLedgerAdvanceMinor, "0")
+        XCTAssertEqual(sumPayable.sharedAdvanceBalanceMinor, "500000")
+        XCTAssertEqual(sumPayable.totalOpeningBalanceMinor, "300")
+        XCTAssertEqual(sumPayable.totalPeriodPayableMinor, "9007199254740994")
+        XCTAssertEqual(sumPayable.totalPeriodPaidMinor, "75")
+        XCTAssertEqual(sumPayable.overdueEntryCount, 0)
+        XCTAssertEqual(sumPayable.overduePayableMinor, "0")
+
+        let sumOverdue = PartnerFinanceOverviewHelper.displaySummary(
+            overview: sampleOverview, filteredLedgers: sortedOverdue, filter: .overdue
+        )
+        XCTAssertEqual(sumOverdue.payableMinor, "1000000")
+        XCTAssertEqual(sumOverdue.overduePayableMinor, "1000000")
+        XCTAssertEqual(sumOverdue.overdueEntryCount, 2)
+    }
 }

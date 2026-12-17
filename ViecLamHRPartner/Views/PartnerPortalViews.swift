@@ -452,88 +452,215 @@ struct PartnerWorkersView: View {
     @State private var loading: Bool = true
     @State private var errorMessage: String? = nil
 
+    private var totalPages: Int {
+        guard let wp = workersPage else { return 1 }
+        return PartnerWorkersPagination.totalPages(total: wp.total, pageSize: wp.pageSize)
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        HrpSectionHeading(title: "Danh sách NLĐ")
-                        Spacer()
-                        if let total = workersPage?.total {
-                            HrpStatusBadge(
-                                text: "\(total) NLĐ",
-                                containerColor: SemanticColors.infoBg,
-                                contentColor: SemanticColors.infoText,
-                                borderColor: SemanticColors.infoBorder
-                            )
-                        }
-                    }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: 0)
+                        .id("partner_workers_top")
 
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(SemanticColors.textMuted)
-                        TextField("Tìm theo tên hoặc mã NV…", text: $searchInput)
-                            .submitLabel(.search)
-                            .onSubmit {
-                                searchQuery = searchInput
-                                page = 1
-                            }
-                            .accessibilityIdentifier("partner_workers_search_input")
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                }
-                .padding(14)
-                .hrpCardSurface()
-
-                if loading {
-                    ProgressView().tint(themeStore.palette.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(24)
-                } else if let errorMessage {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(SemanticColors.dangerText)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                } else {
-                    ForEach(workersPage?.items ?? []) { w in
-                        VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(w.fullName ?? w.employeeCode)
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(SemanticColors.textPrimary)
+                                HrpSectionHeading(title: "Danh sách NLĐ")
                                 Spacer()
-                                HrpStatusBadge(
-                                    text: WorkerFormatters.formatEmploymentStatusVi(w.employmentStatus),
-                                    containerColor: w.employmentStatus == "ON" ? SemanticColors.successBg : SemanticColors.surfaceMuted,
-                                    contentColor: w.employmentStatus == "ON" ? SemanticColors.successText : SemanticColors.textSecondary
-                                )
+                                if let total = workersPage?.total {
+                                    HrpStatusBadge(
+                                        text: "\(total) NLĐ",
+                                        containerColor: SemanticColors.infoBg,
+                                        contentColor: SemanticColors.infoText,
+                                        borderColor: SemanticColors.infoBorder
+                                    )
+                                }
                             }
-                            Text("\(w.projectName) · Mã: \(w.employeeCode)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(SemanticColors.textSecondary)
-                            Text("Vào làm: \(w.firstWorkDate)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(SemanticColors.textMuted)
+
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .foregroundStyle(SemanticColors.textMuted)
+                                TextField("Tìm theo tên hoặc mã NV…", text: $searchInput)
+                                    .submitLabel(.search)
+                                    .onSubmit {
+                                        searchQuery = searchInput
+                                        page = 1
+                                    }
+                                    .accessibilityIdentifier("partner_workers_search_input")
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
                         }
-                        .padding(12)
+                        .padding(14)
                         .hrpCardSurface()
-                        .accessibilityIdentifier("partner_worker_\(w.entryId)")
+
+                        if loading {
+                            ProgressView().tint(themeStore.palette.primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(24)
+                        } else if let errorMessage {
+                            Text(errorMessage)
+                                .font(.caption)
+                                .foregroundStyle(SemanticColors.dangerText)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        } else if let wp = workersPage {
+                            if wp.items.isEmpty {
+                                workersEmptyState
+                            } else {
+                                if let range = PartnerWorkersPagination.displayRange(
+                                    page: wp.page,
+                                    pageSize: wp.pageSize,
+                                    total: wp.total,
+                                    itemCount: wp.items.count
+                                ) {
+                                    Text("Hiển thị \(range.start)–\(range.end) / \(wp.total) NLĐ")
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(SemanticColors.textSecondary)
+                                        .padding(.horizontal, 2)
+                                        .accessibilityIdentifier("partner_workers_count_summary")
+                                }
+
+                                ForEach(wp.items) { w in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(w.fullName ?? w.employeeCode)
+                                                .font(.subheadline.weight(.bold))
+                                                .foregroundStyle(SemanticColors.textPrimary)
+                                            Spacer()
+                                            HrpStatusBadge(
+                                                text: WorkerFormatters.formatEmploymentStatusVi(w.employmentStatus),
+                                                containerColor: w.employmentStatus == "ON" ? SemanticColors.successBg : SemanticColors.surfaceMuted,
+                                                contentColor: w.employmentStatus == "ON" ? SemanticColors.successText : SemanticColors.textSecondary
+                                            )
+                                        }
+                                        Text("\(w.projectName) · Mã: \(w.employeeCode)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(SemanticColors.textSecondary)
+                                        Text("Vào làm: \(w.firstWorkDate)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(SemanticColors.textMuted)
+                                    }
+                                    .padding(12)
+                                    .hrpCardSurface()
+                                    .accessibilityIdentifier("partner_worker_\(w.entryId)")
+                                }
+                            }
+                        }
+
+                        if errorMessage == nil, workersPage != nil, totalPages > 1 {
+                            workersPaginationBar(totalPages: totalPages)
+                        }
                     }
+                    .padding(16)
                 }
             }
-            .padding(16)
+            .background(themeStore.palette.background)
+            .scrollDismissesKeyboard(.interactively)
+            .dismissKeyboardOnTapOutside()
+            .onChange(of: page) { _ in
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo("partner_workers_top", anchor: .top)
+                }
+            }
         }
-        .background(themeStore.palette.background)
-        .scrollDismissesKeyboard(.interactively)
-        .dismissKeyboardOnTapOutside()
         .task(id: "\(searchQuery)|\(page)") {
             await load()
         }
         .accessibilityIdentifier("partner_workers_screen")
+    }
+
+    private var workersEmptyState: some View {
+        let hasSearch = searchQuery.nilIfEmpty != nil
+        return VStack(spacing: 6) {
+            Image(systemName: hasSearch ? "magnifyingglass" : "person.2")
+                .font(.title3)
+                .foregroundStyle(SemanticColors.textMuted)
+            Text(hasSearch ? "Không tìm thấy NLĐ phù hợp" : "Chưa có NLĐ nào")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(SemanticColors.textSecondary)
+            Text(
+                hasSearch
+                    ? "Thử tìm bằng tên hoặc mã nhân viên khác."
+                    : "Danh sách người lao động của đối tác sẽ hiển thị tại đây."
+            )
+            .font(.caption)
+            .foregroundStyle(SemanticColors.textMuted)
+            .multilineTextAlignment(.center)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .hrpCardSurface()
+        .accessibilityIdentifier("partner_workers_empty")
+    }
+
+    private func workersPaginationBar(totalPages: Int) -> some View {
+        let prevDisabled = loading || page <= 1
+        let nextDisabled = loading || page >= totalPages
+        return HStack(spacing: 8) {
+            Button {
+                guard !prevDisabled else { return }
+                HapticsManager.selection()
+                page -= 1
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.bold))
+                    Text("Trước")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(prevDisabled ? SemanticColors.textMuted : themeStore.palette.primary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(
+                    prevDisabled ? SemanticColors.surfaceMuted : themeStore.palette.primaryLight,
+                    in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(prevDisabled)
+            .accessibilityIdentifier("partner_workers_prev_page")
+
+            Spacer()
+
+            Text("Trang \(page) / \(totalPages)")
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(SemanticColors.textPrimary)
+                .accessibilityIdentifier("partner_workers_page_indicator")
+
+            Spacer()
+
+            Button {
+                guard !nextDisabled else { return }
+                HapticsManager.selection()
+                page += 1
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Sau")
+                        .font(.caption.weight(.bold))
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(nextDisabled ? SemanticColors.textMuted : themeStore.palette.primary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(
+                    nextDisabled ? SemanticColors.surfaceMuted : themeStore.palette.primaryLight,
+                    in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(nextDisabled)
+            .accessibilityIdentifier("partner_workers_next_page")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .hrpCardSurface()
     }
 
     @MainActor
@@ -542,7 +669,12 @@ struct PartnerWorkersView: View {
         errorMessage = nil
         defer { loading = false }
         do {
-            workersPage = try await partnerService.fetchWorkers(page: page, search: searchQuery.nilIfEmpty)
+            let loaded = try await partnerService.fetchWorkers(page: page, search: searchQuery.nilIfEmpty)
+            workersPage = loaded
+            let resolvedTotalPages = PartnerWorkersPagination.totalPages(total: loaded.total, pageSize: loaded.pageSize)
+            if loaded.items.isEmpty && loaded.total > 0 && page > resolvedTotalPages {
+                page = resolvedTotalPages
+            }
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
@@ -562,6 +694,8 @@ final class PartnerFinanceViewModel: ObservableObject {
     @Published var selectedTab: Int = 0
     @Published var overview: PartnerFinanceOverview? = nil
     @Published var periods: [PartnerFinancePeriod] = []
+    @Published var selectedOverviewPeriod: PartnerFinanceOverviewPeriod = .current
+    @Published var selectedBalanceFilter: PartnerFinanceBalanceFilter = .all
 
     @Published var transactionItems: [PartnerFinanceTransactionItem] = []
     @Published var transactionsPage: Int = 1
@@ -581,6 +715,7 @@ final class PartnerFinanceViewModel: ObservableObject {
 
     private let partnerService: PartnerPortalService
     private let onSessionExpired: () -> Void
+    private var overviewLoadGeneration: Int = 0
 
     init(
         partnerService: PartnerPortalService,
@@ -594,13 +729,38 @@ final class PartnerFinanceViewModel: ObservableObject {
         transactionsPage < transactionsTotalPages
     }
 
+    var filteredSubLedgers: [PartnerFinanceSubLedger] {
+        PartnerFinanceOverviewHelper.filterAndSort(
+            overview?.subLedgers ?? [],
+            filter: selectedBalanceFilter
+        )
+    }
+
+    var isAllTimeOverview: Bool {
+        if let pw = overview?.periodWindow {
+            return pw.isAllTime
+        }
+        return selectedOverviewPeriod == .all
+    }
+
     func loadCurrentTab() async {
+        let shouldLoadOverview = overview == nil || selectedTab == 0
+        overviewLoadGeneration += 1
+        let gen = overviewLoadGeneration
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        defer {
+            if gen == overviewLoadGeneration {
+                loading = false
+            }
+        }
         do {
-            if overview == nil || selectedTab == 0 {
-                let ov = try await partnerService.fetchFinanceOverview()
+            if shouldLoadOverview {
+                let ov = try await partnerService.fetchFinanceOverview(
+                    periodMode: selectedOverviewPeriod.periodModeParam,
+                    periodId: selectedOverviewPeriod.periodIdParam
+                )
+                guard gen == overviewLoadGeneration else { return }
                 overview = ov
                 periods = ov.periods
             }
@@ -615,12 +775,49 @@ final class PartnerFinanceViewModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
+            guard gen == overviewLoadGeneration else { return }
             if err.isSessionExpired {
                 onSessionExpired()
                 return
             }
             errorMessage = err.message
         } catch {
+            guard gen == overviewLoadGeneration else { return }
+            errorMessage = "Không thể tải Sổ công nợ."
+        }
+    }
+
+    func selectOverviewPeriod(_ period: PartnerFinanceOverviewPeriod) async {
+        guard period != selectedOverviewPeriod || errorMessage != nil else { return }
+        selectedOverviewPeriod = period
+        overviewLoadGeneration += 1
+        let gen = overviewLoadGeneration
+        loading = true
+        errorMessage = nil
+        defer {
+            if gen == overviewLoadGeneration {
+                loading = false
+            }
+        }
+        do {
+            let ov = try await partnerService.fetchFinanceOverview(
+                periodMode: period.periodModeParam,
+                periodId: period.periodIdParam
+            )
+            guard gen == overviewLoadGeneration else { return }
+            overview = ov
+            periods = ov.periods
+        } catch is CancellationError {
+            return
+        } catch let err as PortalApiError {
+            guard gen == overviewLoadGeneration else { return }
+            if err.isSessionExpired {
+                onSessionExpired()
+                return
+            }
+            errorMessage = err.message
+        } catch {
+            guard gen == overviewLoadGeneration else { return }
             errorMessage = "Không thể tải Sổ công nợ."
         }
     }
@@ -766,7 +963,9 @@ struct PartnerFinanceView: View {
 
             ScrollView {
                 VStack(spacing: 10) {
-                    if viewModel.selectedTab == 1 {
+                    if viewModel.selectedTab == 0 {
+                        overviewFiltersSection
+                    } else if viewModel.selectedTab == 1 {
                         transactionFiltersSection
                     } else if viewModel.selectedTab == 2 {
                         monthlyPeriodFiltersSection
@@ -805,7 +1004,80 @@ struct PartnerFinanceView: View {
     }
 
     @ViewBuilder
+    private var overviewFiltersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Kỳ công nợ")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        filterChip(
+                            title: "Kỳ hiện tại",
+                            selected: viewModel.selectedOverviewPeriod == .current,
+                            id: "finance_overview_period_current"
+                        ) {
+                            Task { await viewModel.selectOverviewPeriod(.current) }
+                        }
+                        ForEach(viewModel.periods) { period in
+                            filterChip(
+                                title: period.label,
+                                selected: viewModel.selectedOverviewPeriod == .period(period.periodId),
+                                id: "finance_overview_period_\(period.periodId)"
+                            ) {
+                                Task { await viewModel.selectOverviewPeriod(.period(period.periodId)) }
+                            }
+                        }
+                        filterChip(
+                            title: "Tất cả kỳ",
+                            selected: viewModel.selectedOverviewPeriod == .all,
+                            id: "finance_overview_period_all"
+                        ) {
+                            Task { await viewModel.selectOverviewPeriod(.all) }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Lọc số dư")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(PartnerFinanceBalanceFilter.allCases) { opt in
+                            filterChip(
+                                title: opt.label,
+                                selected: viewModel.selectedBalanceFilter == opt,
+                                id: "finance_overview_balance_\(opt.rawValue)"
+                            ) {
+                                viewModel.selectedBalanceFilter = opt
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .hrpCardSurface()
+    }
+
+    @ViewBuilder
     private func overviewTabContent(_ ov: PartnerFinanceOverview) -> some View {
+        let filteredSubLedgers = viewModel.filteredSubLedgers
+        let isAllTime = viewModel.isAllTimeOverview
+        let summary = PartnerFinanceOverviewHelper.displaySummary(
+            overview: ov,
+            filteredLedgers: filteredSubLedgers,
+            filter: viewModel.selectedBalanceFilter
+        )
+        let showOpeningRow = summary.totalOpeningBalanceMinor.map {
+            !isAllTime || PartnerFinanceFormatters.isNonZeroMinorAmount($0)
+        } ?? false
+        let hasPeriodSummaryRows = showOpeningRow
+            || summary.totalPeriodPayableMinor != nil
+            || summary.totalPeriodPaidMinor != nil
+
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 HrpSectionHeading(title: "Số dư Sổ công nợ")
@@ -823,17 +1095,73 @@ struct PartnerFinanceView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(SemanticColors.textSecondary)
             }
+            if let pw = ov.periodWindow {
+                let windowLabel = pw.label?.nilIfEmpty ?? (pw.isAllTime ? "Tất cả kỳ" : nil)
+                let windowRange = PartnerFinanceFormatters.formatIsoDateRangeVi(
+                    startDate: pw.startDate,
+                    endDate: pw.endDate
+                )
+                let windowStatus = PartnerFinanceFormatters.periodStatusLabel(pw.status)
+                if windowLabel != nil || windowRange != nil || windowStatus != nil {
+                    HStack(spacing: 6) {
+                        if let windowLabel {
+                            Text(windowLabel)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(SemanticColors.textPrimary)
+                        }
+                        if let windowRange {
+                            Text("(\(windowRange))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(SemanticColors.textSecondary)
+                        }
+                        Spacer(minLength: 4)
+                        if let windowStatus {
+                            let isOpen = pw.status?.uppercased() == "OPEN"
+                            HrpStatusBadge(
+                                text: windowStatus,
+                                containerColor: isOpen ? SemanticColors.successBg : SemanticColors.surfaceMuted,
+                                contentColor: isOpen ? SemanticColors.successText : SemanticColors.textSecondary,
+                                borderColor: isOpen ? SemanticColors.successBorder : SemanticColors.borderSubtle
+                            )
+                        }
+                    }
+                }
+            }
             if let partner = ov.partner {
                 financeRow("Loại thuế áp dụng", amount: PartnerFinanceFormatters.taxTypeLabel(partner.taxType), color: SemanticColors.textPrimary)
             }
-            financeRow("HRP còn phải trả", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.payableMinor), color: SemanticColors.successText)
-            financeRow("Dư ứng theo sổ dự án", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.subLedgerAdvanceMinor), color: SemanticColors.textPrimary)
-            financeRow("Quỹ ứng chung", amount: PartnerFinanceFormatters.formatVndMinor(ov.summary.sharedAdvanceBalanceMinor), color: themeStore.palette.primary)
+            if viewModel.selectedBalanceFilter != .all {
+                Text("Đang lọc: \(viewModel.selectedBalanceFilter.label) (\(filteredSubLedgers.count)/\(ov.subLedgers.count) sổ)")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(themeStore.palette.primaryDark)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(themeStore.palette.primaryLight, in: Capsule())
+            }
+            if hasPeriodSummaryRows {
+                if showOpeningRow, let opening = summary.totalOpeningBalanceMinor {
+                    financeRow("Số dư đầu kỳ", amount: PartnerFinanceFormatters.formatVndMinor(opening), color: SemanticColors.textSecondary)
+                }
+                if let periodPayable = summary.totalPeriodPayableMinor {
+                    financeRow(
+                        isAllTime ? "Tổng nợ PS" : "Nợ trong kỳ",
+                        amount: PartnerFinanceFormatters.formatVndMinor(periodPayable),
+                        color: SemanticColors.textPrimary
+                    )
+                }
+                if let periodPaid = summary.totalPeriodPaidMinor {
+                    financeRow("Đã thanh toán", amount: PartnerFinanceFormatters.formatVndMinor(periodPaid), color: SemanticColors.successText)
+                }
+                Divider().overlay(SemanticColors.borderSubtle.opacity(0.6))
+            }
+            financeRow("HRP còn phải trả", amount: PartnerFinanceFormatters.formatVndMinor(summary.payableMinor), color: SemanticColors.successText)
+            financeRow("Đã ứng theo sổ dự án", amount: PartnerFinanceFormatters.formatVndMinor(summary.subLedgerAdvanceMinor), color: SemanticColors.textPrimary)
+            financeRow("Quỹ ứng chung", amount: PartnerFinanceFormatters.formatVndMinor(summary.sharedAdvanceBalanceMinor), color: themeStore.palette.primary)
 
-            if PartnerFinanceFormatters.hasPositiveMinorAmount(ov.summary.overduePayableMinor) || (ov.summary.overdueEntryCount ?? 0) > 0 {
+            if PartnerFinanceFormatters.hasPositiveMinorAmount(summary.overduePayableMinor) || (summary.overdueEntryCount ?? 0) > 0 {
                 overdueSummaryRow(
-                    minor: ov.summary.overduePayableMinor ?? "0",
-                    count: ov.summary.overdueEntryCount
+                    minor: summary.overduePayableMinor ?? "0",
+                    count: summary.overdueEntryCount
                 )
             }
         }
@@ -857,31 +1185,108 @@ struct PartnerFinanceView: View {
             .frame(maxWidth: .infinity)
             .hrpCardSurface()
             .accessibilityIdentifier("partner_finance_overview_empty")
-        } else {
-            ForEach(ov.subLedgers) { ledger in
-            VStack(alignment: .leading, spacing: 5) {
-                Text(ledger.projectDisplayName ?? PartnerFinanceFormatters.ledgerScopeLabel(ledger.ledgerScope))
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(SemanticColors.textPrimary)
-                Text(PartnerFinanceFormatters.contractTypeLabel(ledger.contractType))
-                    .font(.caption)
+        } else if filteredSubLedgers.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.title3)
+                    .foregroundStyle(SemanticColors.textMuted)
+                Text("Không có sổ công nợ khớp bộ lọc \"\(viewModel.selectedBalanceFilter.label)\"")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SemanticColors.textSecondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    HapticsManager.selection()
+                    viewModel.selectedBalanceFilter = .all
+                } label: {
+                    Text("Xem tất cả")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(themeStore.palette.primary)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(themeStore.palette.primaryLight, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .hrpCardSurface()
+            .accessibilityIdentifier("partner_finance_overview_filter_empty")
+        } else {
+            ForEach(filteredSubLedgers) { ledger in
+                subLedgerCard(ledger, isAllTime: isAllTime)
+            }
+        }
+    }
+
+    private func subLedgerCard(_ ledger: PartnerFinanceSubLedger, isAllTime: Bool) -> some View {
+        let isOverdue = PartnerFinanceOverviewHelper.isOverdue(ledger)
+        let isNonZero = PartnerFinanceFormatters.isNonZeroMinorAmount(ledger.currentBalanceMinor)
+        let remainingColor: Color = isOverdue
+            ? SemanticColors.dangerText
+            : (isNonZero ? themeStore.palette.primary : SemanticColors.textSecondary)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                HrpStatusBadge(
+                    text: PartnerFinanceFormatters.contractTypeLabel(ledger.contractType),
+                    containerColor: SemanticColors.surfaceMuted,
+                    contentColor: SemanticColors.textSecondary,
+                    borderColor: SemanticColors.borderSubtle
+                )
+                Spacer(minLength: 4)
+                if isOverdue {
+                    let countText = ledger.overdueEntryCount.flatMap { $0 > 0 ? "Quá hạn (\($0))" : nil } ?? "Quá hạn"
+                    HrpStatusBadge(
+                        text: countText,
+                        containerColor: SemanticColors.dangerBg,
+                        contentColor: SemanticColors.dangerText,
+                        borderColor: SemanticColors.dangerBorder
+                    )
+                }
+            }
+
+            Text(ledger.projectDisplayName ?? PartnerFinanceFormatters.ledgerScopeLabel(ledger.ledgerScope))
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(SemanticColors.textPrimary)
+
+            Divider().overlay(SemanticColors.borderSubtle.opacity(0.6))
+
+            if ledger.hasPeriodMetrics {
+                if let opening = ledger.openingBalanceMinor,
+                   !isAllTime || PartnerFinanceFormatters.isNonZeroMinorAmount(opening) {
+                    financeRow("Số dư đầu kỳ", amount: PartnerFinanceFormatters.formatVndMinor(opening), color: SemanticColors.textSecondary)
+                }
+                if let payable = ledger.periodPayableMinor {
+                    financeRow(
+                        isAllTime ? "Tổng nợ PS" : "Nợ trong kỳ",
+                        amount: PartnerFinanceFormatters.formatVndMinor(payable),
+                        color: SemanticColors.textPrimary
+                    )
+                }
+                if let paid = ledger.periodPaidMinor {
+                    financeRow("Đã thanh toán", amount: PartnerFinanceFormatters.formatVndMinor(paid), color: SemanticColors.successText)
+                }
+                financeRow("Còn lại", amount: PartnerFinanceFormatters.formatVndMinor(ledger.currentBalanceMinor), color: remainingColor)
+                if PartnerFinanceFormatters.hasPositiveMinorAmount(ledger.advanceMinor) {
+                    financeRow("Đã ứng", amount: PartnerFinanceFormatters.formatVndMinor(ledger.advanceMinor), color: SemanticColors.warningText)
+                }
+            } else {
                 financeRow(
                     PartnerFinanceFormatters.directionLabel(ledger.balanceDirection),
                     amount: PartnerFinanceFormatters.formatVndMinor(ledger.currentBalanceMinor),
                     color: themeStore.palette.primary
                 )
-                if PartnerFinanceFormatters.hasPositiveMinorAmount(ledger.overduePayableMinor) || (ledger.overdueEntryCount ?? 0) > 0 {
-                    overdueSummaryRow(
-                        minor: ledger.overduePayableMinor ?? "0",
-                        count: ledger.overdueEntryCount
-                    )
-                }
             }
-            .padding(12)
-            .hrpCardSurface()
+
+            if isOverdue {
+                overdueSummaryRow(
+                    minor: ledger.overduePayableMinor ?? "0",
+                    count: ledger.overdueEntryCount
+                )
+            }
         }
-        }
+        .padding(12)
+        .hrpCardSurface()
+        .accessibilityIdentifier("partner_finance_subledger_\(ledger.bookKey)")
     }
 
     @ViewBuilder

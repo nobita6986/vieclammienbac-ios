@@ -71,6 +71,23 @@ struct PartnerWorkersPage: Equatable {
     let availableProjects: [PartnerAvailableProject]
 }
 
+enum PartnerWorkersPagination {
+    static func totalPages(total: Int, pageSize: Int) -> Int {
+        guard total > 0, pageSize > 0 else { return 1 }
+        return ((total - 1) / pageSize) + 1
+    }
+
+    static func displayRange(page: Int, pageSize: Int, total: Int, itemCount: Int) -> (start: Int, end: Int)? {
+        guard total > 0, itemCount > 0 else { return nil }
+        let safePage = max(1, page)
+        let safeSize = max(1, pageSize)
+        let start = (safePage - 1) * safeSize + 1
+        guard start <= total else { return nil }
+        let end = min(total, start + itemCount - 1)
+        return (start, end)
+    }
+}
+
 struct PartnerFinancePartnerSummary: Equatable {
     let partnerKind: String
     let partnerId: String
@@ -98,6 +115,21 @@ struct PartnerFinanceResolvedPeriod: Equatable {
     let month: String?
 }
 
+struct PartnerFinancePeriodWindow: Equatable {
+    let mode: String?
+    let periodId: String?
+    let periodCode: String?
+    let label: String?
+    let startDate: String?
+    let endDate: String?
+    let status: String?
+    let month: String?
+
+    var isAllTime: Bool {
+        mode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "all"
+    }
+}
+
 struct PartnerFinanceSummary: Equatable {
     let payableMinor: String
     let subLedgerAdvanceMinor: String
@@ -107,6 +139,9 @@ struct PartnerFinanceSummary: Equatable {
     let overdueEntryCount: Int?
     let subLedgerCount: Int
     let hasAnyLedger: Bool
+    let totalOpeningBalanceMinor: String?
+    let totalPeriodPayableMinor: String?
+    let totalPeriodPaidMinor: String?
 
     init(
         payableMinor: String,
@@ -116,7 +151,10 @@ struct PartnerFinanceSummary: Equatable {
         overduePayableMinor: String? = nil,
         overdueEntryCount: Int? = nil,
         subLedgerCount: Int,
-        hasAnyLedger: Bool
+        hasAnyLedger: Bool,
+        totalOpeningBalanceMinor: String? = nil,
+        totalPeriodPayableMinor: String? = nil,
+        totalPeriodPaidMinor: String? = nil
     ) {
         self.payableMinor = payableMinor
         self.subLedgerAdvanceMinor = subLedgerAdvanceMinor
@@ -126,6 +164,9 @@ struct PartnerFinanceSummary: Equatable {
         self.overdueEntryCount = overdueEntryCount
         self.subLedgerCount = subLedgerCount
         self.hasAnyLedger = hasAnyLedger
+        self.totalOpeningBalanceMinor = totalOpeningBalanceMinor
+        self.totalPeriodPayableMinor = totalPeriodPayableMinor
+        self.totalPeriodPaidMinor = totalPeriodPaidMinor
     }
 }
 
@@ -143,7 +184,17 @@ struct PartnerFinanceSubLedger: Equatable, Identifiable {
     let overdueEntryCount: Int?
     let entryCount: Int
     let latestEffectiveDate: String?
+    let openingBalanceMinor: String?
+    let periodPayableMinor: String?
+    let periodPaidMinor: String?
+    let periodPaymentMinor: String?
+    let periodAdvanceOffsetMinor: String?
+    let periodEntryCount: Int?
     var id: String { bookKey }
+
+    var hasPeriodMetrics: Bool {
+        openingBalanceMinor != nil || periodPayableMinor != nil || periodPaidMinor != nil
+    }
 
     init(
         bookKey: String,
@@ -158,7 +209,13 @@ struct PartnerFinanceSubLedger: Equatable, Identifiable {
         overduePayableMinor: String? = nil,
         overdueEntryCount: Int? = nil,
         entryCount: Int,
-        latestEffectiveDate: String?
+        latestEffectiveDate: String?,
+        openingBalanceMinor: String? = nil,
+        periodPayableMinor: String? = nil,
+        periodPaidMinor: String? = nil,
+        periodPaymentMinor: String? = nil,
+        periodAdvanceOffsetMinor: String? = nil,
+        periodEntryCount: Int? = nil
     ) {
         self.bookKey = bookKey
         self.ledgerScope = ledgerScope
@@ -173,12 +230,19 @@ struct PartnerFinanceSubLedger: Equatable, Identifiable {
         self.overdueEntryCount = overdueEntryCount
         self.entryCount = entryCount
         self.latestEffectiveDate = latestEffectiveDate
+        self.openingBalanceMinor = openingBalanceMinor
+        self.periodPayableMinor = periodPayableMinor
+        self.periodPaidMinor = periodPaidMinor
+        self.periodPaymentMinor = periodPaymentMinor
+        self.periodAdvanceOffsetMinor = periodAdvanceOffsetMinor
+        self.periodEntryCount = periodEntryCount
     }
 }
 
 struct PartnerFinanceOverview: Equatable {
     let vendorDisplayName: String
     let partner: PartnerFinancePartnerSummary?
+    let periodWindow: PartnerFinancePeriodWindow?
     let summary: PartnerFinanceSummary
     let subLedgers: [PartnerFinanceSubLedger]
     let availableProjects: [PartnerAvailableProject]
@@ -191,6 +255,7 @@ struct PartnerFinanceOverview: Equatable {
     init(
         vendorDisplayName: String,
         partner: PartnerFinancePartnerSummary? = nil,
+        periodWindow: PartnerFinancePeriodWindow? = nil,
         summary: PartnerFinanceSummary,
         subLedgers: [PartnerFinanceSubLedger],
         availableProjects: [PartnerAvailableProject],
@@ -198,10 +263,145 @@ struct PartnerFinanceOverview: Equatable {
     ) {
         self.vendorDisplayName = vendorDisplayName
         self.partner = partner
+        self.periodWindow = periodWindow
         self.summary = summary
         self.subLedgers = subLedgers
         self.availableProjects = availableProjects
         self.periods = periods
+    }
+}
+
+enum PartnerFinanceOverviewPeriod: Equatable {
+    case current
+    case all
+    case period(String)
+
+    var periodModeParam: String? {
+        switch self {
+        case .current: return "current"
+        case .all: return "all"
+        case .period: return nil
+        }
+    }
+
+    var periodIdParam: String? {
+        switch self {
+        case .period(let id): return id.nilIfEmpty
+        case .current, .all: return nil
+        }
+    }
+}
+
+enum PartnerFinanceBalanceFilter: String, CaseIterable, Identifiable, Equatable {
+    case all
+    case nonzero
+    case payable
+    case overdue
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .all: return "Tất cả"
+        case .nonzero: return "Còn số dư"
+        case .payable: return "Phải trả"
+        case .overdue: return "Quá hạn"
+        }
+    }
+}
+
+struct PartnerFinanceDisplaySummary: Equatable {
+    let payableMinor: String
+    let subLedgerAdvanceMinor: String
+    let sharedAdvanceBalanceMinor: String
+    let overduePayableMinor: String?
+    let overdueEntryCount: Int?
+    let totalOpeningBalanceMinor: String?
+    let totalPeriodPayableMinor: String?
+    let totalPeriodPaidMinor: String?
+}
+
+enum PartnerFinanceOverviewHelper {
+    static func isOverdue(_ ledger: PartnerFinanceSubLedger) -> Bool {
+        PartnerFinanceFormatters.hasPositiveMinorAmount(ledger.overduePayableMinor)
+            || (ledger.overdueEntryCount ?? 0) > 0
+    }
+
+    static func filterAndSort(
+        _ ledgers: [PartnerFinanceSubLedger],
+        filter: PartnerFinanceBalanceFilter
+    ) -> [PartnerFinanceSubLedger] {
+        let filtered = ledgers.filter { ledger in
+            switch filter {
+            case .all:
+                return true
+            case .nonzero:
+                return PartnerFinanceFormatters.isNonZeroMinorAmount(ledger.currentBalanceMinor)
+            case .payable:
+                return PartnerFinanceFormatters.hasPositiveMinorAmount(ledger.payableMinor)
+            case .overdue:
+                return isOverdue(ledger)
+            }
+        }
+        return filtered.sorted { lhs, rhs in
+            let lhsBal = PartnerFinanceFormatters.parseMinorDecimal(lhs.currentBalanceMinor) ?? 0
+            let rhsBal = PartnerFinanceFormatters.parseMinorDecimal(rhs.currentBalanceMinor) ?? 0
+            let lhsAbs = lhsBal < 0 ? -lhsBal : lhsBal
+            let rhsAbs = rhsBal < 0 ? -rhsBal : rhsBal
+            let lhsNonZero = lhsAbs > 0
+            let rhsNonZero = rhsAbs > 0
+            if lhsNonZero != rhsNonZero { return lhsNonZero }
+            let lhsOverdue = isOverdue(lhs)
+            let rhsOverdue = isOverdue(rhs)
+            if lhsOverdue != rhsOverdue { return lhsOverdue }
+            if lhsAbs != rhsAbs { return lhsAbs > rhsAbs }
+            let lhsName = lhs.projectDisplayName ?? PartnerFinanceFormatters.ledgerScopeLabel(lhs.ledgerScope)
+            let rhsName = rhs.projectDisplayName ?? PartnerFinanceFormatters.ledgerScopeLabel(rhs.ledgerScope)
+            let cmp = lhsName.localizedCaseInsensitiveCompare(rhsName)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs.bookKey < rhs.bookKey
+        }
+    }
+
+    static func displaySummary(
+        overview: PartnerFinanceOverview,
+        filteredLedgers: [PartnerFinanceSubLedger],
+        filter: PartnerFinanceBalanceFilter
+    ) -> PartnerFinanceDisplaySummary {
+        let s = overview.summary
+        if filter == .all {
+            return PartnerFinanceDisplaySummary(
+                payableMinor: s.payableMinor,
+                subLedgerAdvanceMinor: s.subLedgerAdvanceMinor,
+                sharedAdvanceBalanceMinor: s.sharedAdvanceBalanceMinor,
+                overduePayableMinor: s.overduePayableMinor,
+                overdueEntryCount: s.overdueEntryCount,
+                totalOpeningBalanceMinor: s.totalOpeningBalanceMinor,
+                totalPeriodPayableMinor: s.totalPeriodPayableMinor,
+                totalPeriodPaidMinor: s.totalPeriodPaidMinor
+            )
+        }
+        func sumMinor(_ extract: (PartnerFinanceSubLedger) -> String?) -> String {
+            let total = filteredLedgers.reduce(Decimal(0)) { acc, item in
+                acc + (PartnerFinanceFormatters.parseMinorDecimal(extract(item)) ?? 0)
+            }
+            return total == 0 ? "0" : "\(total)"
+        }
+        let hasOverdueAmount = s.overduePayableMinor != nil || filteredLedgers.contains { $0.overduePayableMinor != nil }
+        let hasOverdueCount = s.overdueEntryCount != nil || filteredLedgers.contains { $0.overdueEntryCount != nil }
+        let hasOpening = s.totalOpeningBalanceMinor != nil || filteredLedgers.contains { $0.openingBalanceMinor != nil }
+        let hasPeriodPayable = s.totalPeriodPayableMinor != nil || filteredLedgers.contains { $0.periodPayableMinor != nil }
+        let hasPeriodPaid = s.totalPeriodPaidMinor != nil || filteredLedgers.contains { $0.periodPaidMinor != nil }
+        return PartnerFinanceDisplaySummary(
+            payableMinor: sumMinor { $0.payableMinor },
+            subLedgerAdvanceMinor: sumMinor { $0.advanceMinor },
+            sharedAdvanceBalanceMinor: s.sharedAdvanceBalanceMinor,
+            overduePayableMinor: hasOverdueAmount ? sumMinor { $0.overduePayableMinor } : nil,
+            overdueEntryCount: hasOverdueCount ? filteredLedgers.reduce(0) { $0 + ($1.overdueEntryCount ?? 0) } : nil,
+            totalOpeningBalanceMinor: hasOpening ? sumMinor { $0.openingBalanceMinor } : nil,
+            totalPeriodPayableMinor: hasPeriodPayable ? sumMinor { $0.periodPayableMinor } : nil,
+            totalPeriodPaidMinor: hasPeriodPaid ? sumMinor { $0.periodPaidMinor } : nil
+        )
     }
 }
 
@@ -440,6 +640,7 @@ struct PartnerFinanceMonthlyReport: Equatable {
 
 enum PartnerFinanceFormatters {
     private static let yearMonthRegex = try! NSRegularExpression(pattern: "^([0-9]{4})-(0[1-9]|1[0-2])$")
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
     static let dueStatusFilterOptions: [(value: String, label: String)] = [
         ("all", "Tất cả"),
         ("OVERDUE", "Quá hạn"),
@@ -600,6 +801,28 @@ enum PartnerFinanceFormatters {
             return false
         }
         return trimmed.contains { $0 != "0" }
+    }
+
+    static func parseMinorDecimal(_ raw: String?) -> Decimal? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        var body = trimmed
+        let isNegative = body.hasPrefix("-")
+        if isNegative || body.hasPrefix("+") {
+            body.removeFirst()
+        }
+        guard !body.isEmpty, body.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+            return nil
+        }
+        let stripped = body.drop(while: { $0 == "0" })
+        let normalized = stripped.isEmpty ? "0" : (isNegative ? "-\(stripped)" : String(stripped))
+        return Decimal(string: normalized, locale: posixLocale)
+    }
+
+    static func isNonZeroMinorAmount(_ raw: String?) -> Bool {
+        guard let value = parseMinorDecimal(raw) else { return false }
+        return value != 0
     }
 
     static func formatIsoDateRangeVi(startDate: String?, endDate: String?) -> String? {

@@ -481,6 +481,16 @@ private struct PublicJobSummaryCard: View {
                 .foregroundStyle(SemanticColors.textSecondary)
                 .lineLimit(2)
 
+            if let phone = item.contactPhone?.nilIfEmpty {
+                PublicJobContactRow(
+                    label: item.contactDisplayLabel,
+                    phoneDisplay: phone,
+                    telUrl: item.contactTelUrl,
+                    compact: true,
+                    callButtonId: "job_contact_call_\(item.id)"
+                )
+            }
+
             HStack(spacing: 8) {
                 Button {
                     onTapDetail()
@@ -537,6 +547,69 @@ private struct PublicJobSummaryCard: View {
             onTapDetail()
         }
         .accessibilityIdentifier("job_card_\(item.id)")
+    }
+}
+
+struct PublicJobContactRow: View {
+    let label: String
+    let phoneDisplay: String
+    let telUrl: URL?
+    var compact: Bool = true
+    var callButtonId: String
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                if !compact {
+                    Text("Liên hệ tuyển dụng")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(SemanticColors.textSecondary)
+                }
+                HStack(spacing: 5) {
+                    if compact {
+                        Image(systemName: "person.fill")
+                            .font(.caption2)
+                            .foregroundStyle(SemanticColors.textMuted)
+                    }
+                    Text(label)
+                        .font(compact ? .caption.weight(.semibold) : .footnote.weight(.bold))
+                        .foregroundStyle(compact ? SemanticColors.textSecondary : SemanticColors.textPrimary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 6)
+            if let telUrl {
+                Button {
+                    HapticsManager.lightImpact()
+                    openURL(telUrl)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "phone.fill")
+                            .font(compact ? .caption2.weight(.bold) : .caption.weight(.bold))
+                        Text(compact ? phoneDisplay : "Gọi \(phoneDisplay)")
+                            .font((compact ? Font.caption2 : Font.footnote).weight(.bold).monospacedDigit())
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(SemanticColors.successText)
+                    .padding(.horizontal, compact ? 10 : 12)
+                    .frame(minHeight: compact ? 32 : 38)
+                    .background(SemanticColors.successBg, in: Capsule())
+                    .overlay(Capsule().stroke(SemanticColors.successBorder, lineWidth: 0.8))
+                }
+                .buttonStyle(HrpPressableButtonStyle())
+                .accessibilityIdentifier(callButtonId)
+            } else {
+                Text(phoneDisplay)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(SemanticColors.textPrimary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, compact ? 6 : 8)
+        .hrpMutedTile(cornerRadius: HrpDesignTokens.radiusMD)
     }
 }
 
