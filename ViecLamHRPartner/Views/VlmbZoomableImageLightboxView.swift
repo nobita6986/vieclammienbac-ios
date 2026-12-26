@@ -1,0 +1,391 @@
+import SwiftUI
+import UIKit
+
+struct VlmbImageLightboxTransform: Equatable {
+    static let minZoom: CGFloat = 1.0
+    static let maxZoom: CGFloat = 4.0
+    static let doubleTapZoom: CGFloat = 2.0
+    static let zoomStep: CGFloat = 0.5
+
+    var scale: CGFloat = 1.0
+    var offset: CGSize = .zero
+    var rotationDegrees: Int = 0
+
+    var isDefault: Bool {
+        abs(scale - Self.minZoom) < 0.001 && offset == .zero && normalizedRotation == 0
+    }
+
+    var normalizedRotation: Int {
+        ((rotationDegrees % 360) + 360) % 360
+    }
+
+    var zoomPercentage: Int {
+        Int((Self.clampZoom(scale) * 100.0).rounded())
+    }
+
+    static func clampZoom(_ raw: CGFloat) -> CGFloat {
+        guard raw.isFinite else { return minZoom }
+        return min(max(raw, minZoom), maxZoom)
+    }
+
+    static func rotate90(_ currentDegrees: Int) -> Int {
+        let normalized = ((currentDegrees % 360) + 360) % 360
+        return (normalized + 90) % 360
+    }
+
+    static func reset() -> VlmbImageLightboxTransform {
+        VlmbImageLightboxTransform(scale: minZoom, offset: .zero, rotationDegrees: 0)
+    }
+
+    mutating func setScale(_ raw: CGFloat) {
+        let clamped = Self.clampZoom(raw)
+        scale = clamped
+        if clamped <= Self.minZoom + 0.001 {
+            offset = .zero
+        }
+    }
+
+    mutating func zoomIn() {
+        setScale(scale + Self.zoomStep)
+    }
+
+    mutating func zoomOut() {
+        setScale(scale - Self.zoomStep)
+    }
+
+    mutating func toggleDoubleTapZoom() {
+        if scale > Self.minZoom + 0.05 {
+            setScale(Self.minZoom)
+        } else {
+            setScale(Self.doubleTapZoom)
+        }
+    }
+
+    mutating func rotateClockwise90() {
+        rotationDegrees = Self.rotate90(rotationDegrees)
+    }
+
+    mutating func applyReset() {
+        self = Self.reset()
+    }
+}
+
+struct VlmbZoomableImageLightboxView: View {
+    let title: String
+    let subtitle: String?
+    let image: UIImage?
+    let loading: Bool
+    let errorMessage: String?
+    let isWarningState: Bool
+    let onRetry: (() -> Void)?
+    let onClose: () -> Void
+    let containerAccessibilityId: String
+    let messageAccessibilityId: String
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    @State private var transform: VlmbImageLightboxTransform = .reset()
+    @State private var gestureBaseScale: CGFloat = VlmbImageLightboxTransform.minZoom
+    @State private var gestureBaseOffset: CGSize = .zero
+    @State private var isPinching: Bool = false
+
+    init(
+        title: String,
+        subtitle: String? = nil,
+        image: UIImage?,
+        loading: Bool = false,
+        errorMessage: String? = nil,
+        isWarningState: Bool = false,
+        onRetry: (() -> Void)? = nil,
+        onClose: @escaping () -> Void,
+        containerAccessibilityId: String = "vlmb_image_lightbox",
+        messageAccessibilityId: String = "vlmb_lightbox_message"
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.image = image
+        self.loading = loading
+        self.errorMessage = errorMessage
+        self.isWarningState = isWarningState
+        self.onRetry = onRetry
+        self.onClose = onClose
+        self.containerAccessibilityId = containerAccessibilityId
+        self.messageAccessibilityId = messageAccessibilityId
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                topBar
+
+                ZStack {
+                    if loading {
+                        VStack(spacing: 12) {
+                            ProgressView()
+                                .tint(.white)
+                                .scaleEffect(1.2)
+                            Text("Đang tải ảnh…")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.white.opacity(0.85))
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let errorMessage {
+                        errorStateView(message: errorMessage)
+                    } else if let image {
+                        imageCanvas(image: image)
+                    } else {
+                        errorStateView(message: "Không hiển thị được ảnh.")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+
+                if image != nil && !loading && errorMessage == nil {
+                    controlsBar
+                }
+            }
+        }
+        .accessibilityIdentifier(containerAccessibilityId)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if let subtitle = subtitle?.nilIfEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if image != nil && !loading && errorMessage == nil {
+                Text("\(transform.zoomPercentage)%")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.16), in: Capsule())
+                    .accessibilityIdentifier("vlmb_lightbox_zoom_label")
+            }
+
+            Button {
+                HapticsManager.lightImpact()
+                onClose()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.white.opacity(0.18), in: Circle())
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Đóng")
+            .accessibilityIdentifier("vlmb_lightbox_close_button")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private func errorStateView(message: String) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: isWarningState ? "clock.badge.exclamationmark" : "exclamationmark.triangle")
+                .font(.title)
+                .foregroundStyle(isWarningState ? Color(hex: 0xFCD34D) : Color(hex: 0xFCA5A5))
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier(messageAccessibilityId)
+
+            if let onRetry {
+                Button {
+                    HapticsManager.lightImpact()
+                    onRetry()
+                } label: {
+                    Label("Thử lại", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 44)
+                        .background(themeStore.palette.primary, in: Capsule())
+                }
+                .buttonStyle(HrpPressableButtonStyle())
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func imageCanvas(image: UIImage) -> some View {
+        GeometryReader { geo in
+            let maxPanExtent = max(geo.size.width, geo.size.height)
+
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(width: geo.size.width, height: geo.size.height)
+                .rotationEffect(.degrees(Double(transform.rotationDegrees)))
+                .scaleEffect(transform.scale)
+                .offset(transform.offset)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    HapticsManager.selection()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        transform.toggleDoubleTapZoom()
+                        syncGestureBaselines()
+                    }
+                }
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            if !isPinching {
+                                isPinching = true
+                                gestureBaseScale = transform.scale
+                            }
+                            let nextScale = VlmbImageLightboxTransform.clampZoom(gestureBaseScale * value)
+                            transform.setScale(nextScale)
+                        }
+                        .onEnded { _ in
+                            isPinching = false
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                transform.setScale(transform.scale)
+                                syncGestureBaselines()
+                            }
+                        }
+                )
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 4)
+                        .onChanged { value in
+                            guard !isPinching, transform.scale > VlmbImageLightboxTransform.minZoom + 0.01 else {
+                                return
+                            }
+                            let boundX = maxPanExtent * (transform.scale - 1.0) * 0.65
+                            let boundY = maxPanExtent * (transform.scale - 1.0) * 0.65
+                            let nextX = clamp(gestureBaseOffset.width + value.translation.width, lower: -boundX, upper: boundX)
+                            let nextY = clamp(gestureBaseOffset.height + value.translation.height, lower: -boundY, upper: boundY)
+                            transform.offset = CGSize(width: nextX, height: nextY)
+                        }
+                        .onEnded { _ in
+                            if transform.scale <= VlmbImageLightboxTransform.minZoom + 0.01 {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    transform.offset = .zero
+                                }
+                            }
+                            gestureBaseOffset = transform.offset
+                        }
+                )
+        }
+    }
+
+    private var controlsBar: some View {
+        let canZoomOut = transform.scale > VlmbImageLightboxTransform.minZoom + 0.001
+        let canZoomIn = transform.scale < VlmbImageLightboxTransform.maxZoom - 0.001
+        let canReset = !transform.isDefault
+
+        return HStack(spacing: 8) {
+            controlButton(
+                icon: "minus.magnifyingglass",
+                label: "Thu nhỏ",
+                enabled: canZoomOut,
+                id: "vlmb_lightbox_zoom_out_button"
+            ) {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    transform.zoomOut()
+                    syncGestureBaselines()
+                }
+            }
+
+            controlButton(
+                icon: "plus.magnifyingglass",
+                label: "Phóng to",
+                enabled: canZoomIn,
+                id: "vlmb_lightbox_zoom_in_button"
+            ) {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    transform.zoomIn()
+                    syncGestureBaselines()
+                }
+            }
+
+            controlButton(
+                icon: "rotate.right",
+                label: "Xoay 90°",
+                title: "Xoay 90°",
+                enabled: true,
+                id: "vlmb_lightbox_rotate_button"
+            ) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    transform.rotateClockwise90()
+                }
+            }
+
+            controlButton(
+                icon: "arrow.counterclockwise",
+                label: "Đặt lại",
+                title: "Đặt lại",
+                enabled: canReset,
+                id: "vlmb_lightbox_reset_button"
+            ) {
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                    transform.applyReset()
+                    syncGestureBaselines()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.14), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private func controlButton(
+        icon: String,
+        label: String,
+        title: String? = nil,
+        enabled: Bool,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            HapticsManager.selection()
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.semibold))
+                if let title {
+                    Text(title)
+                        .font(.caption.weight(.bold))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.38))
+            .padding(.horizontal, title != nil ? 10 : 0)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private func syncGestureBaselines() {
+        gestureBaseScale = transform.scale
+        gestureBaseOffset = transform.offset
+    }
+
+    private func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
+        min(max(value, lower), upper)
+    }
+}

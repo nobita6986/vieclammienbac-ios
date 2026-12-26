@@ -1455,3 +1455,365 @@ enum WorkerReferralContract {
         )
     }
 }
+
+// MARK: - Worker Salary Advances
+
+enum WorkerSalaryAdvanceStatusTone: Equatable {
+    case success
+    case info
+    case warning
+    case danger
+    case neutral
+}
+
+struct WorkerSalaryAdvanceStatusBadge: Equatable {
+    let label: String
+    let tone: WorkerSalaryAdvanceStatusTone
+}
+
+struct WorkerSalaryAdvanceEvidencePhoto: Equatable, Identifiable {
+    let version: Int
+    let evidenceKind: String
+    let mimeType: String
+    let sizeBytes: Int
+    let uploadedAt: String?
+    let previewUrl: String?
+
+    var id: Int { version }
+}
+
+struct WorkerSalaryAdvanceItem: Equatable, Identifiable {
+    let requestId: String
+    let voucherCode: String
+    let workerEntryId: String?
+    let employeeCode: String?
+    let projectId: String?
+    let projectName: String?
+    let requestedAmountVnd: String
+    let paymentMethod: String
+    let requestState: String
+    let evidenceReviewState: String?
+    let isDisbursed: Bool
+    let disbursedAt: String?
+    let decidedAt: String?
+    let createdAt: String?
+    let effectiveDate: String?
+    let evidencePhotos: [WorkerSalaryAdvanceEvidencePhoto]
+
+    var id: String { requestId }
+}
+
+struct WorkerSalaryAdvanceSummary: Equatable {
+    let totalCount: Int
+    let approvedCount: Int
+    let approvedAmountVnd: String
+    let disbursedCount: Int
+    let disbursedAmountVnd: String
+    let pendingCount: Int
+    let thisMonthAmountVnd: String
+
+    static let zero = WorkerSalaryAdvanceSummary(
+        totalCount: 0,
+        approvedCount: 0,
+        approvedAmountVnd: "0",
+        disbursedCount: 0,
+        disbursedAmountVnd: "0",
+        pendingCount: 0,
+        thisMonthAmountVnd: "0"
+    )
+}
+
+struct WorkerSalaryAdvancePage: Equatable {
+    let ok: Bool
+    let workerAccountId: String
+    let page: Int
+    let pageSize: Int
+    let total: Int
+    let month: String?
+    let availableMonths: [String]
+    let summary: WorkerSalaryAdvanceSummary
+    let items: [WorkerSalaryAdvanceItem]
+}
+
+enum WorkerSalaryAdvanceContract {
+    private static let monthRegex = try! NSRegularExpression(pattern: "^\\d{4}-(0[1-9]|1[0-2])$")
+    private static let safePathIdRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9._-]{1,128}$")
+    private static let integerStringRegex = try! NSRegularExpression(pattern: "^[+-]?[0-9]+$")
+    private static let decimalZeroStringRegex = try! NSRegularExpression(pattern: "^([+-]?[0-9]+)\\.0+$")
+
+    static func isValidMonth(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let range = NSRange(location: 0, length: trimmed.utf16.count)
+        return monthRegex.firstMatch(in: trimmed, range: range) != nil
+    }
+
+    static func isSafePathSegment(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else { return false }
+        let range = NSRange(location: 0, length: trimmed.utf16.count)
+        return safePathIdRegex.firstMatch(in: trimmed, range: range) != nil
+    }
+
+    static func normalizeVndAmountString(_ value: Any?) -> String {
+        guard let value, !(value is NSNull) else { return "0" }
+        if let str = value as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return "0" }
+            let range = NSRange(location: 0, length: trimmed.utf16.count)
+            if integerStringRegex.firstMatch(in: trimmed, range: range) != nil {
+                return stripLeadingZeros(trimmed)
+            }
+            if let m = decimalZeroStringRegex.firstMatch(in: trimmed, range: range),
+               let intRange = Range(m.range(at: 1), in: trimmed) {
+                return stripLeadingZeros(String(trimmed[intRange]))
+            }
+            return "0"
+        }
+        if let num = value as? NSNumber {
+            // Reject booleans masquerading as NSNumber on Apple platforms
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return "0"
+            }
+            let doubleValue = num.doubleValue
+            guard doubleValue.isFinite else { return "0" }
+            let rounded = doubleValue.rounded()
+            return String(format: "%.0f", rounded)
+        }
+        return "0"
+    }
+
+    private static func stripLeadingZeros(_ signedInt: String) -> String {
+        var body = signedInt
+        let isNegative = body.hasPrefix("-")
+        if isNegative || body.hasPrefix("+") {
+            body.removeFirst()
+        }
+        let stripped = body.drop(while: { $0 == "0" })
+        if stripped.isEmpty {
+            return "0"
+        }
+        return isNegative ? "-\(stripped)" : String(stripped)
+    }
+
+    private static func parseInt(_ value: Any?, defaultValue: Int) -> Int {
+        guard let value, !(value is NSNull) else { return defaultValue }
+        if let intVal = value as? Int {
+            return intVal
+        }
+        if let num = value as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return defaultValue
+            }
+            return num.intValue
+        }
+        if let str = value as? String,
+           let parsed = Int(str.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return parsed
+        }
+        return defaultValue
+    }
+
+    static func buildSalaryAdvancesPath(
+        month: String? = nil,
+        page: Int = 1,
+        pageSize: Int = 25
+    ) throws -> String {
+        let safePage = min(max(page, 1), 1000)
+        let safeSize = min(max(pageSize, 1), 100)
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "page", value: "\(safePage)"),
+            URLQueryItem(name: "page_size", value: "\(safeSize)")
+        ]
+
+        if let rawMonth = month?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawMonth.isEmpty,
+           rawMonth.uppercased() != "ALL" {
+            guard isValidMonth(rawMonth) else {
+                throw PortalApiError(
+                    statusCode: 400,
+                    backendCode: "INVALID_MONTH",
+                    field: "month",
+                    message: "Tháng lọc không hợp lệ (định dạng YYYY-MM)."
+                )
+            }
+            queryItems.insert(URLQueryItem(name: "month", value: rawMonth), at: 0)
+        }
+
+        var comps = URLComponents()
+        comps.path = "/api/worker/salary-advances"
+        comps.queryItems = queryItems
+        return comps.string ?? "/api/worker/salary-advances?page=\(safePage)&page_size=\(safeSize)"
+    }
+
+    static func buildEvidencePreviewPath(requestId: String, version: Int) throws -> String {
+        let trimmedId = requestId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isSafePathSegment(trimmedId) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "SALARY_ADVANCE_REQUEST_ID_INVALID",
+                message: "Mã phiếu ứng lương không hợp lệ."
+            )
+        }
+        guard version >= 1 else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "SALARY_ADVANCE_EVIDENCE_VERSION_INVALID",
+                message: "Phiên bản ảnh chứng từ không hợp lệ."
+            )
+        }
+        return "/api/worker/salary-advances/\(trimmedId)/evidence/\(version)/preview"
+    }
+
+    static func formatSalaryAdvanceMonthLabel(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.uppercased() != "ALL" else {
+            return "Tất cả"
+        }
+        guard isValidMonth(trimmed) else {
+            return trimmed
+        }
+        let parts = trimmed.split(separator: "-")
+        guard parts.count == 2 else { return trimmed }
+        return "Tháng \(parts[1])/\(parts[0])"
+    }
+
+    static func resolveSalaryAdvanceStatusBadge(_ item: WorkerSalaryAdvanceItem) -> WorkerSalaryAdvanceStatusBadge {
+        if item.isDisbursed {
+            return WorkerSalaryAdvanceStatusBadge(label: "Đã nhận tiền", tone: .success)
+        }
+        let state = item.requestState.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        switch state {
+        case "APPROVED":
+            return WorkerSalaryAdvanceStatusBadge(label: "Đã duyệt · Chờ chi", tone: .info)
+        case "OPEN", "NEEDS_INFO":
+            return WorkerSalaryAdvanceStatusBadge(label: "Đang xử lý", tone: .warning)
+        case "REJECTED":
+            return WorkerSalaryAdvanceStatusBadge(label: "Không được duyệt", tone: .danger)
+        case "HANDLED_EXTERNALLY":
+            return WorkerSalaryAdvanceStatusBadge(label: "Xử lý ngoài hệ thống", tone: .neutral)
+        default:
+            return WorkerSalaryAdvanceStatusBadge(label: "Đang cập nhật", tone: .neutral)
+        }
+    }
+
+    static func formatPaymentMethodLabel(_ raw: String) -> String {
+        let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        switch norm {
+        case "BANK_TRANSFER", "TRANSFER", "BANK":
+            return "Chuyển khoản"
+        case "CASH":
+            return "Tiền mặt"
+        default:
+            return norm.nilIfEmpty ?? "Khác"
+        }
+    }
+
+    static func formatEvidenceKindLabel(_ raw: String) -> String {
+        let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        switch norm {
+        case "BANK_TRANSFER_RECEIPT", "TRANSFER_RECEIPT", "BANK_RECEIPT", "TRANSFER_BILL", "BANK_TRANSFER_PROOF":
+            return "Bill chuyển khoản"
+        case "CASH_HANDOVER_PHOTO", "CASH_RECEIPT", "CASH_HANDOVER", "CASH_PROOF":
+            return "Ảnh nhận tiền mặt"
+        default:
+            if norm.contains("TRANSFER") || norm.contains("BANK") {
+                return "Bill chuyển khoản"
+            }
+            if norm.contains("CASH") {
+                return "Ảnh nhận tiền mặt"
+            }
+            return "Ảnh chứng từ"
+        }
+    }
+
+    static func formatEvidenceReviewStateLabel(_ raw: String?) -> String? {
+        guard let norm = raw?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+              !norm.isEmpty else {
+            return nil
+        }
+        switch norm {
+        case "REVIEWED", "VERIFIED", "APPROVED":
+            return "Đã đối chiếu chứng từ"
+        case "PENDING", "UNREVIEWED":
+            return "Đang đối chiếu chứng từ"
+        default:
+            return nil
+        }
+    }
+
+    static func parsePage(_ json: [String: Any]) -> WorkerSalaryAdvancePage {
+        let summaryObj = json["summary"] as? [String: Any]
+        let summary = WorkerSalaryAdvanceSummary(
+            totalCount: max(0, parseInt(summaryObj?["total_count"], defaultValue: 0)),
+            approvedCount: max(0, parseInt(summaryObj?["approved_count"], defaultValue: 0)),
+            approvedAmountVnd: normalizeVndAmountString(summaryObj?["approved_amount_vnd"]),
+            disbursedCount: max(0, parseInt(summaryObj?["disbursed_count"], defaultValue: 0)),
+            disbursedAmountVnd: normalizeVndAmountString(summaryObj?["disbursed_amount_vnd"]),
+            pendingCount: max(0, parseInt(summaryObj?["pending_count"], defaultValue: 0)),
+            thisMonthAmountVnd: normalizeVndAmountString(summaryObj?["this_month_amount_vnd"])
+        )
+
+        let rawMonths = (json["available_months"] as? [Any]) ?? []
+        var seenMonths = Set<String>()
+        let availableMonths = rawMonths.compactMap { entry -> String? in
+            guard let s = (entry as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  isValidMonth(s),
+                  seenMonths.insert(s).inserted else {
+                return nil
+            }
+            return s
+        }
+
+        let rawItems = (json["items"] as? [[String: Any]]) ?? []
+        let items = rawItems.map { parseItem($0) }
+
+        let parsedMonth = (json["month"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+
+        return WorkerSalaryAdvancePage(
+            ok: (json["ok"] as? Bool) ?? true,
+            workerAccountId: (json["worker_account_id"] as? String) ?? "",
+            page: max(1, parseInt(json["page"], defaultValue: 1)),
+            pageSize: max(1, parseInt(json["page_size"], defaultValue: 25)),
+            total: max(0, parseInt(json["total"], defaultValue: items.count)),
+            month: parsedMonth,
+            availableMonths: availableMonths,
+            summary: summary,
+            items: items
+        )
+    }
+
+    static func parseItem(_ obj: [String: Any]) -> WorkerSalaryAdvanceItem {
+        let rawPhotos = (obj["evidence_photos"] as? [[String: Any]]) ?? []
+        let photos = rawPhotos.compactMap { p -> WorkerSalaryAdvanceEvidencePhoto? in
+            let version = parseInt(p["version"], defaultValue: 0)
+            guard version >= 1 else { return nil }
+            return WorkerSalaryAdvanceEvidencePhoto(
+                version: version,
+                evidenceKind: (p["evidence_kind"] as? String) ?? "",
+                mimeType: (p["mime_type"] as? String)?.nilIfEmpty ?? "image/jpeg",
+                sizeBytes: max(0, parseInt(p["size_bytes"], defaultValue: 0)),
+                uploadedAt: (p["uploaded_at"] as? String)?.nilIfEmpty,
+                previewUrl: (p["preview_url"] as? String)?.nilIfEmpty
+            )
+        }.sorted { $0.version > $1.version }
+
+        return WorkerSalaryAdvanceItem(
+            requestId: (obj["request_id"] as? String) ?? "",
+            voucherCode: (obj["voucher_code"] as? String)?.nilIfEmpty ?? "—",
+            workerEntryId: (obj["worker_entry_id"] as? String)?.nilIfEmpty,
+            employeeCode: (obj["employee_code"] as? String)?.nilIfEmpty,
+            projectId: (obj["project_id"] as? String)?.nilIfEmpty,
+            projectName: (obj["project_name"] as? String)?.nilIfEmpty,
+            requestedAmountVnd: normalizeVndAmountString(obj["requested_amount_vnd"]),
+            paymentMethod: (obj["payment_method"] as? String) ?? "",
+            requestState: (obj["request_state"] as? String) ?? "UNKNOWN",
+            evidenceReviewState: (obj["evidence_review_state"] as? String)?.nilIfEmpty,
+            isDisbursed: (obj["is_disbursed"] as? Bool) ?? false,
+            disbursedAt: (obj["disbursed_at"] as? String)?.nilIfEmpty,
+            decidedAt: (obj["decided_at"] as? String)?.nilIfEmpty,
+            createdAt: (obj["created_at"] as? String)?.nilIfEmpty,
+            effectiveDate: (obj["effective_date"] as? String)?.nilIfEmpty,
+            evidencePhotos: photos
+        )
+    }
+}

@@ -92,7 +92,7 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
         case .login: return "Đăng nhập"
         case .workerAttendance: return "Chấm công"
         case .workerEpisodes: return "Lịch sử"
-        case .workerPayroll: return "Bảng lương"
+        case .workerPayroll: return "Lương & Ứng"
         case .workerProfile: return "Hồ sơ"
         case .workerComplaints: return "Khiếu nại"
         case .workerReferrals: return "Giới thiệu bạn"

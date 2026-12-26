@@ -1153,17 +1153,21 @@ private struct WorkerComplaintDetailSheet: View {
         .task(id: complaintId) {
             await loadDetail()
         }
-        .sheet(item: Binding(
+        .fullScreenCover(item: Binding(
             get: { fullscreenPhotoId.map { ComplaintPhotoPreviewItem(photoId: $0) } },
             set: { fullscreenPhotoId = $0?.photoId }
         )) { item in
-            ComplaintPhotoFullscreenSheet(
+            VlmbZoomableImageLightboxView(
+                title: "Ảnh đã gửi",
+                subtitle: detail?.complaintCode.nilIfEmpty,
                 image: photoImagesById[item.photoId],
                 loading: loadingPhotoIds.contains(item.photoId),
                 errorMessage: photoErrorById[item.photoId],
                 onRetry: {
                     Task { await loadPhoto(photoId: item.photoId, force: true) }
-                }
+                },
+                onClose: { fullscreenPhotoId = nil },
+                containerAccessibilityId: "complaint_photo_lightbox"
             )
             .environmentObject(themeStore)
         }
@@ -1975,56 +1979,4 @@ private struct WorkerComplaintDetailSheet: View {
 private struct ComplaintPhotoPreviewItem: Identifiable {
     let photoId: String
     var id: String { photoId }
-}
-
-private struct ComplaintPhotoFullscreenSheet: View {
-    let image: UIImage?
-    let loading: Bool
-    let errorMessage: String?
-    let onRetry: () -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var themeStore: ThemeStore
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                if loading {
-                    ProgressView().tint(themeStore.palette.primary)
-                    Text("Đang tải ảnh…")
-                        .font(.subheadline)
-                        .foregroundStyle(SemanticColors.textSecondary)
-                } else if let errorMessage {
-                    Text(errorMessage)
-                        .font(.subheadline)
-                        .foregroundStyle(SemanticColors.dangerText)
-                        .multilineTextAlignment(.center)
-                    Button("Thử lại", action: onRetry)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(themeStore.palette.primary)
-                } else if let uiImg = image {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else {
-                    Text("Không hiển thị được ảnh.")
-                        .font(.subheadline)
-                        .foregroundStyle(SemanticColors.textSecondary)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(themeStore.palette.background)
-            .navigationTitle("Ảnh đã gửi")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Đóng") { dismiss() }
-                }
-            }
-        }
-        .hrpSheetPresentation(detents: [.large])
-    }
 }

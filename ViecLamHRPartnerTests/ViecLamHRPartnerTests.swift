@@ -3469,4 +3469,321 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertNotNil(UIImage(systemName: "lock.fill"))
         XCTAssertNotNil(UIImage(systemName: "checkmark.circle.fill"))
     }
+
+    // 29. Worker salary advance decoding (full payload, empty, string/numeric VND, unknown future fields/states)
+    func testWorkerSalaryAdvancePageParsingVariants() {
+        let fullPayload: [String: Any] = [
+            "ok": true,
+            "worker_account_id": "wa-123",
+            "page": 1,
+            "page_size": 25,
+            "total": 4,
+            "month": NSNull(),
+            "available_months": ["2026-12", "2026-11", "2026-12", "bad-month"],
+            "future_root_field": "ignored",
+            "summary": [
+                "total_count": 4,
+                "approved_count": 3,
+                "approved_amount_vnd": "4500000",
+                "disbursed_count": 2,
+                "disbursed_amount_vnd": 3000000,
+                "pending_count": "1",
+                "this_month_amount_vnd": 3000000.0,
+                "future_summary_metric": 99
+            ],
+            "items": [
+                [
+                    "request_id": "req-1",
+                    "voucher_code": "UL-1A2B3C4D",
+                    "worker_entry_id": "ent-1",
+                    "employee_code": "NV001",
+                    "project_id": "PROJ_A",
+                    "project_name": "Dự án A",
+                    "requested_amount_vnd": "1500000",
+                    "payment_method": "CASH",
+                    "request_state": "APPROVED",
+                    "evidence_review_state": "REVIEWED",
+                    "is_disbursed": true,
+                    "disbursed_at": "2026-12-20T09:30:00.000000Z",
+                    "decided_at": "2026-12-20T08:00:00.000000Z",
+                    "created_at": "2026-12-20T07:15:00.000000Z",
+                    "effective_date": "2026-12-20",
+                    "future_item_flag": true,
+                    "evidence_photos": [
+                        [
+                            "version": 1,
+                            "evidence_kind": "CASH_HANDOVER_PHOTO",
+                            "mime_type": "image/jpeg",
+                            "size_bytes": 120000,
+                            "uploaded_at": "2026-12-20T09:00:00.000000Z",
+                            "preview_url": "/api/worker/salary-advances/req-1/evidence/1/preview"
+                        ],
+                        [
+                            "version": 2,
+                            "evidence_kind": "CASH_HANDOVER_PHOTO",
+                            "mime_type": "image/jpeg",
+                            "size_bytes": 245120,
+                            "uploaded_at": "2026-12-20T09:20:00.000000Z",
+                            "preview_url": "/api/worker/salary-advances/req-1/evidence/2/preview",
+                            "future_photo_field": "x"
+                        ]
+                    ]
+                ],
+                [
+                    "request_id": "req-2",
+                    "voucher_code": "UL-9Z8Y7X6W",
+                    "requested_amount_vnd": 2250000,
+                    "payment_method": "BANK_TRANSFER",
+                    "request_state": "FUTURE_NEW_STATE",
+                    "is_disbursed": false,
+                    "evidence_photos": [
+                        [
+                            "version": 0,
+                            "evidence_kind": "BANK_TRANSFER_RECEIPT"
+                        ]
+                    ]
+                ]
+            ]
+        ]
+
+        let page = WorkerSalaryAdvanceContract.parsePage(fullPayload)
+        XCTAssertTrue(page.ok)
+        XCTAssertEqual(page.workerAccountId, "wa-123")
+        XCTAssertEqual(page.page, 1)
+        XCTAssertEqual(page.pageSize, 25)
+        XCTAssertEqual(page.total, 4)
+        XCTAssertNil(page.month)
+        XCTAssertEqual(page.availableMonths, ["2026-12", "2026-11"])
+        XCTAssertEqual(page.summary.totalCount, 4)
+        XCTAssertEqual(page.summary.approvedCount, 3)
+        XCTAssertEqual(page.summary.approvedAmountVnd, "4500000")
+        XCTAssertEqual(page.summary.disbursedCount, 2)
+        XCTAssertEqual(page.summary.disbursedAmountVnd, "3000000")
+        XCTAssertEqual(page.summary.pendingCount, 1)
+        XCTAssertEqual(page.summary.thisMonthAmountVnd, "3000000")
+
+        XCTAssertEqual(page.items.count, 2)
+        let first = page.items[0]
+        XCTAssertEqual(first.voucherCode, "UL-1A2B3C4D")
+        XCTAssertEqual(first.requestedAmountVnd, "1500000")
+        XCTAssertEqual(first.paymentMethod, "CASH")
+        XCTAssertTrue(first.isDisbursed)
+        XCTAssertEqual(first.evidencePhotos.map(\.version), [2, 1])
+
+        let second = page.items[1]
+        XCTAssertEqual(second.requestedAmountVnd, "2250000")
+        XCTAssertEqual(second.requestState, "FUTURE_NEW_STATE")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(second).label, "Đang cập nhật")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(second).tone, .neutral)
+        XCTAssertTrue(second.evidencePhotos.isEmpty)
+
+        // Empty list & malformed VND values
+        let emptyPage = WorkerSalaryAdvanceContract.parsePage(["ok": true, "items": []])
+        XCTAssertTrue(emptyPage.items.isEmpty)
+        XCTAssertEqual(emptyPage.total, 0)
+        XCTAssertEqual(emptyPage.summary, .zero)
+        XCTAssertEqual(WorkerSalaryAdvanceContract.normalizeVndAmountString("0001500000"), "1500000")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.normalizeVndAmountString("1500000.00"), "1500000")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.normalizeVndAmountString(true), "0")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.normalizeVndAmountString("abc"), "0")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.normalizeVndAmountString(NSNull()), "0")
+    }
+
+    // 30. Worker salary advance query path & evidence preview path validation
+    func testWorkerSalaryAdvancePathsAndValidation() throws {
+        XCTAssertEqual(
+            try WorkerSalaryAdvanceContract.buildSalaryAdvancesPath(month: nil, page: 1, pageSize: 25),
+            "/api/worker/salary-advances?page=1&page_size=25"
+        )
+        XCTAssertEqual(
+            try WorkerSalaryAdvanceContract.buildSalaryAdvancesPath(month: "ALL", page: 0, pageSize: 500),
+            "/api/worker/salary-advances?page=1&page_size=100"
+        )
+        XCTAssertEqual(
+            try WorkerSalaryAdvanceContract.buildSalaryAdvancesPath(month: "2026-12", page: 9999, pageSize: 0),
+            "/api/worker/salary-advances?month=2026-12&page=1000&page_size=1"
+        )
+
+        for invalidMonth in ["2026-13", "2026-00", "12-2026", "2026-1", "abc"] {
+            XCTAssertThrowsError(
+                try WorkerSalaryAdvanceContract.buildSalaryAdvancesPath(month: invalidMonth)
+            ) { error in
+                let apiErr = error as? PortalApiError
+                XCTAssertEqual(apiErr?.backendCode, "INVALID_MONTH")
+            }
+        }
+
+        XCTAssertEqual(
+            try WorkerSalaryAdvanceContract.buildEvidencePreviewPath(
+                requestId: "a1b2c3d4-e5f6-4789-8012-abcdef012345",
+                version: 2
+            ),
+            "/api/worker/salary-advances/a1b2c3d4-e5f6-4789-8012-abcdef012345/evidence/2/preview"
+        )
+
+        for unsafeId in ["../admin", "..", ".", "", "req/1", "req?x=1", "   "] {
+            XCTAssertThrowsError(
+                try WorkerSalaryAdvanceContract.buildEvidencePreviewPath(requestId: unsafeId, version: 1)
+            )
+        }
+        XCTAssertThrowsError(
+            try WorkerSalaryAdvanceContract.buildEvidencePreviewPath(requestId: "req-1", version: 0)
+        )
+        XCTAssertThrowsError(
+            try WorkerSalaryAdvanceContract.buildEvidencePreviewPath(requestId: "req-1", version: -2)
+        )
+    }
+
+    // 31. Worker salary advance labels, badges, month formatting & deep links
+    func testWorkerSalaryAdvanceLabelsBadgesAndDeepLinks() {
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatSalaryAdvanceMonthLabel("2026-12"), "Tháng 12/2026")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatSalaryAdvanceMonthLabel("ALL"), "Tất cả")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatSalaryAdvanceMonthLabel("2025-01"), "Tháng 01/2025")
+
+        func makeItem(state: String, disbursed: Bool) -> WorkerSalaryAdvanceItem {
+            WorkerSalaryAdvanceItem(
+                requestId: "r-\(state)-\(disbursed)",
+                voucherCode: "UL-TEST",
+                workerEntryId: nil,
+                employeeCode: nil,
+                projectId: nil,
+                projectName: nil,
+                requestedAmountVnd: "1000000",
+                paymentMethod: "CASH",
+                requestState: state,
+                evidenceReviewState: nil,
+                isDisbursed: disbursed,
+                disbursedAt: nil,
+                decidedAt: nil,
+                createdAt: nil,
+                effectiveDate: nil,
+                evidencePhotos: []
+            )
+        }
+
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(makeItem(state: "APPROVED", disbursed: true)),
+            WorkerSalaryAdvanceStatusBadge(label: "Đã nhận tiền", tone: .success)
+        )
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(makeItem(state: "APPROVED", disbursed: false)),
+            WorkerSalaryAdvanceStatusBadge(label: "Đã duyệt · Chờ chi", tone: .info)
+        )
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(makeItem(state: "OPEN", disbursed: false)),
+            WorkerSalaryAdvanceStatusBadge(label: "Đang xử lý", tone: .warning)
+        )
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(makeItem(state: "NEEDS_INFO", disbursed: false)),
+            WorkerSalaryAdvanceStatusBadge(label: "Đang xử lý", tone: .warning)
+        )
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(makeItem(state: "REJECTED", disbursed: false)),
+            WorkerSalaryAdvanceStatusBadge(label: "Không được duyệt", tone: .danger)
+        )
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveSalaryAdvanceStatusBadge(makeItem(state: "HANDLED_EXTERNALLY", disbursed: false)),
+            WorkerSalaryAdvanceStatusBadge(label: "Xử lý ngoài hệ thống", tone: .neutral)
+        )
+
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatPaymentMethodLabel("BANK_TRANSFER"), "Chuyển khoản")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatPaymentMethodLabel("TRANSFER"), "Chuyển khoản")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatPaymentMethodLabel("CASH"), "Tiền mặt")
+
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceKindLabel("BANK_TRANSFER_RECEIPT"), "Bill chuyển khoản")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceKindLabel("CASH_HANDOVER_PHOTO"), "Ảnh nhận tiền mặt")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceKindLabel("UNKNOWN_KIND"), "Ảnh chứng từ")
+
+        XCTAssertEqual(PortalAppTab.workerPayroll.label, "Lương & Ứng")
+
+        let workerActor = PortalActor(
+            appUserId: "u-w1",
+            displayName: "Nguyễn Văn A",
+            workerAccount: WorkerAccountInfo(
+                cccdMasked: "********1234",
+                cccdLast4: "1234",
+                accountState: "ACTIVE",
+                mustChangePassword: false,
+                verifiedEpisodeCount: 1,
+                cccdPlain: nil
+            ),
+            partnerAccount: nil
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink("/worker/salary-advances", actor: workerActor), .openTab(.workerPayroll))
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", actor: nil) {
+            XCTAssertEqual(fallback, .login)
+        } else {
+            XCTFail("Expected guest deep link to /worker/salary-advances to redirect to .login")
+        }
+    }
+
+    // 32. WorkerSalaryAdvancesViewModel handles HTTP 404 pre-deployment gracefully
+    @MainActor
+    func testWorkerSalaryAdvancesViewModelHandles404Gracefully() async {
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = { _ in
+            (404, ["Content-Type": "application/json"], Data(#"{"code":"NOT_FOUND"}"#.utf8))
+        }
+        let service = WorkerPortalService(httpClient: makeMockClient())
+        let vm = WorkerSalaryAdvancesViewModel(workerService: service)
+        await vm.loadInitial()
+        XCTAssertTrue(vm.featureNotEnabled)
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertTrue(vm.items.isEmpty)
+        XCTAssertFalse(vm.loading)
+    }
+
+    // 33. WorkerSalaryAdvancesService evidence preview uses authenticated binary endpoint
+    func testWorkerSalaryAdvancesServiceFetchesEvidenceBytes() async throws {
+        MockURLProtocol.reset()
+        let fakeJpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        MockURLProtocol.handler = { req in
+            XCTAssertEqual(req.url?.path, "/api/worker/salary-advances/req-42/evidence/2/preview")
+            return (200, ["Content-Type": "image/jpeg"], fakeJpeg)
+        }
+        let service = WorkerPortalService(httpClient: makeMockClient())
+        let bytes = try await service.fetchSalaryAdvanceEvidencePhoto(requestId: "req-42", version: 2)
+        XCTAssertEqual(bytes, fakeJpeg)
+    }
+
+    // 34. VlmbImageLightboxTransform pure math tests (clampZoom, rotate90, reset, offset auto-reset)
+    func testVlmbImageLightboxTransformMath() {
+        XCTAssertEqual(VlmbImageLightboxTransform.clampZoom(0.1), 1.0)
+        XCTAssertEqual(VlmbImageLightboxTransform.clampZoom(1.0), 1.0)
+        XCTAssertEqual(VlmbImageLightboxTransform.clampZoom(2.5), 2.5)
+        XCTAssertEqual(VlmbImageLightboxTransform.clampZoom(4.0), 4.0)
+        XCTAssertEqual(VlmbImageLightboxTransform.clampZoom(9.5), 4.0)
+        XCTAssertEqual(VlmbImageLightboxTransform.clampZoom(.nan), 1.0)
+        XCTAssertEqual(VlmbImageLightboxTransform.clampZoom(.infinity), 1.0)
+
+        XCTAssertEqual(VlmbImageLightboxTransform.rotate90(0), 90)
+        XCTAssertEqual(VlmbImageLightboxTransform.rotate90(90), 180)
+        XCTAssertEqual(VlmbImageLightboxTransform.rotate90(180), 270)
+        XCTAssertEqual(VlmbImageLightboxTransform.rotate90(270), 0)
+        XCTAssertEqual(VlmbImageLightboxTransform.rotate90(-90), 0)
+
+        var tf = VlmbImageLightboxTransform.reset()
+        XCTAssertTrue(tf.isDefault)
+        XCTAssertEqual(tf.zoomPercentage, 100)
+
+        tf.toggleDoubleTapZoom()
+        XCTAssertEqual(tf.scale, 2.0)
+        XCTAssertEqual(tf.zoomPercentage, 200)
+        tf.offset = CGSize(width: 40, height: -25)
+        tf.rotateClockwise90()
+        XCTAssertEqual(tf.rotationDegrees, 90)
+        XCTAssertFalse(tf.isDefault)
+
+        // Setting scale back to 1.0 must auto-reset offset
+        tf.setScale(1.0)
+        XCTAssertEqual(tf.offset, .zero)
+        XCTAssertEqual(tf.rotationDegrees, 90)
+
+        // Reset clears scale, offset, and rotation
+        tf.zoomIn()
+        tf.offset = CGSize(width: 12, height: 12)
+        tf.applyReset()
+        XCTAssertEqual(tf, .reset())
+        XCTAssertTrue(tf.isDefault)
+    }
 }

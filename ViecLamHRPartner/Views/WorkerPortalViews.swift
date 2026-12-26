@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkerProfileView: View {
     let actor: PortalActor
     let workerService: WorkerPortalService
+    var onOpenSalaryAdvances: () -> Void = {}
     var onOpenReferrals: () -> Void = {}
     var onOpenComplaints: () -> Void = {}
     let onOpenChangePassword: () -> Void
@@ -94,6 +95,35 @@ struct WorkerProfileView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HrpSectionHeading(title: "Tiện ích người lao động")
+
+                    Button {
+                        HapticsManager.lightImpact()
+                        onOpenSalaryAdvances()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "wallet.pass.fill")
+                                .foregroundStyle(SemanticColors.successText)
+                                .frame(width: 34, height: 34)
+                                .background(SemanticColors.successBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Lịch sử ứng lương")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(SemanticColors.textPrimary)
+                                Text("Xem các phiếu ứng lương và ảnh chứng từ đã chi")
+                                    .font(.caption)
+                                    .foregroundStyle(SemanticColors.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SemanticColors.textMuted)
+                        }
+                        .padding(12)
+                        .frame(minHeight: 56)
+                        .hrpMutedTile()
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_profile_salary_advances_button")
 
                     Button {
                         HapticsManager.lightImpact()
@@ -576,82 +606,5 @@ private struct WorkerEpisodeDetailSheet: View {
                 .foregroundStyle(SemanticColors.textPrimary)
                 .multilineTextAlignment(.trailing)
         }
-    }
-}
-
-struct WorkerPayrollComingSoonView: View {
-    let onBrowseJobs: () -> Void
-    @EnvironmentObject private var themeStore: ThemeStore
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    Image(systemName: "wallet.pass.fill")
-                        .font(.title3)
-                        .foregroundStyle(themeStore.palette.primary)
-                        .frame(width: 44, height: 44)
-                        .background(themeStore.palette.primaryLight, in: Circle())
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Bảng lương & Lịch sử ứng lương")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(SemanticColors.textPrimary)
-                        HrpStatusBadge(
-                            text: "Chờ triển khai",
-                            containerColor: themeStore.palette.primaryLight,
-                            contentColor: themeStore.palette.primaryDark
-                        )
-                    }
-                }
-
-                Text("Hai phân hệ Bảng lương hàng tháng và Lịch sử ứng lương dành cho NLĐ hiện đang ở trạng thái Chờ triển khai.")
-                    .font(.footnote)
-                    .foregroundStyle(SemanticColors.textSecondary)
-
-                payrollRow(icon: "doc.text.fill", title: "Bảng lương")
-                payrollRow(icon: "clock.arrow.circlepath", title: "Lịch sử ứng lương")
-
-                Button {
-                    HapticsManager.lightImpact()
-                    onBrowseJobs()
-                } label: {
-                    Label("Xem việc đang tuyển", systemImage: "briefcase")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(themeStore.palette.primary)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                                .stroke(themeStore.palette.primary.opacity(0.4), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(HrpPressableButtonStyle())
-                .accessibilityIdentifier("payroll_browse_jobs_button")
-            }
-            .padding(16)
-            .hrpCardSurface()
-            .padding(16)
-        }
-        .background(themeStore.palette.background)
-        .accessibilityIdentifier("vlmb_payroll_screen")
-    }
-
-    private func payrollRow(icon: String, title: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(themeStore.palette.primary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SemanticColors.textPrimary)
-                Text("Chờ triển khai")
-                    .font(.caption)
-                    .foregroundStyle(SemanticColors.textMuted)
-            }
-            Spacer()
-        }
-        .padding(12)
-        .hrpMutedTile()
     }
 }
