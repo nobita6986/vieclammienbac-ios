@@ -3726,10 +3726,26 @@ final class ViecLamHRPartnerTests: XCTestCase {
         }
         let service = WorkerPortalService(httpClient: makeMockClient())
         let vm = WorkerSalaryAdvancesViewModel(workerService: service)
+        vm.summary = WorkerSalaryAdvanceSummary(
+            totalCount: 2,
+            approvedCount: 2,
+            approvedAmountVnd: "2000000",
+            disbursedCount: 1,
+            disbursedAmountVnd: "1000000",
+            pendingCount: 0,
+            thisMonthAmountVnd: "1000000"
+        )
+        vm.availableMonths = ["2026-12"]
+        vm.page = 3
+        vm.total = 10
         await vm.loadInitial()
         XCTAssertTrue(vm.featureNotEnabled)
         XCTAssertNil(vm.errorMessage)
         XCTAssertTrue(vm.items.isEmpty)
+        XCTAssertEqual(vm.summary, .zero)
+        XCTAssertTrue(vm.availableMonths.isEmpty)
+        XCTAssertEqual(vm.page, 1)
+        XCTAssertEqual(vm.total, 0)
         XCTAssertFalse(vm.loading)
     }
 
@@ -3785,5 +3801,194 @@ final class ViecLamHRPartnerTests: XCTestCase {
         tf.applyReset()
         XCTAssertEqual(tf, .reset())
         XCTAssertTrue(tf.isDefault)
+
+        // clampOffset re-clamps offset whenever scale decreases
+        tf.setScale(4.0, maxPanExtent: 400)
+        tf.offset = CGSize(width: 700, height: -700)
+        tf.setScale(1.5, maxPanExtent: 400)
+        let expectedBound: CGFloat = 400 * (1.5 - 1.0) * 0.65
+        XCTAssertEqual(tf.offset.width, expectedBound, accuracy: 0.001)
+        XCTAssertEqual(tf.offset.height, -expectedBound, accuracy: 0.001)
+        XCTAssertEqual(VlmbImageLightboxTransform.clampOffset(CGSize(width: 90, height: 90), scale: 1.0, maxPanExtent: 400), .zero)
+    }
+
+    // 35. selectMonth clears stale items & loadToken protects against out-of-order responses
+    @MainActor
+    func testWorkerSalaryAdvancesSelectMonthClearsStaleAndGuardsRace() async {
+        MockURLProtocol.reset()
+        let decJson = #"{"ok":true,"page":1,"page_size":25,"total":1,"available_months":["2026-12","2026-11"],"summary":{"total_count":1,"approved_count":1,"approved_amount_vnd":"1000000","disbursed_count":1,"disbursed_amount_vnd":"1000000","pending_count":0,"this_month_amount_vnd":"1000000"},"items":[{"request_id":"dec-1","voucher_code":"UL-DEC1","requested_amount_vnd":"1000000","payment_method":"CASH","request_state":"APPROVED","is_disbursed":true}]}"#
+        let novJson = #"{"ok":true,"page":1,"page_size":25,"total":1,"available_months":["2026-12","2026-11"],"summary":{"total_count":1,"approved_count":1,"approved_amount_vnd":"2000000","disbursed_count":0,"disbursed_amount_vnd":"0","pending_count":0,"this_month_amount_vnd":"0"},"items":[{"request_id":"nov-1","voucher_code":"UL-NOV1","requested_amount_vnd":"2000000","payment_method":"BANK_TRANSFER","request_state":"APPROVED","is_disbursed":false}]}"#
+
+        let service = WorkerPortalService(httpClient: makeMockClient())
+        let vm = WorkerSalaryAdvancesViewModel(workerService: service)
+
+        // Seed initial state for 2026-12
+        MockURLProtocol.handler = { _ in
+            (200, ["Content-Type": "application/json"], Data(decJson.utf8))
+        }
+        await vm.loadInitial()
+        XCTAssertEqual(vm.items.map(\.requestId), ["dec-1"])
+        XCTAssertEqual(vm.total, 1)
+
+        // Out-of-order: first switch (2026-11) sleeps longer than second switch (ALL / 2026-12)
+        MockURLProtocol.handler = { req in
+            let query = req.url?.query ?? ""
+            if query.contains("month=2026-11") {
+                Thread.sleep(forTimeInterval: 0.2)
+                return (200, ["Content-Type": "application/json"], Data(novJson.utf8))
+            }
+            return (200, ["Content-Type": "application/json"], Data(decJson.utf8))
+        }
+
+        // First confirm synchronous-looking stale clear happens before switching response arrives
+        let slowNovTask = Task {
+            await vm.selectMonth("2026-11")
+        }
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(vm.items.isEmpty)
+        XCTAssertEqual(vm.page, 1)
+        XCTAssertEqual(vm.total, 0)
+
+        let fastDecTask = Task {
+            await vm.selectMonth(nil)
+        }
+        await fastDecTask.value
+        await slowNovTask.value
+
+        XCTAssertNil(vm.selectedMonth)
+        XCTAssertEqual(vm.items.map(\.requestId), ["dec-1"])
+        XCTAssertFalse(vm.loading)
+    }
+
+    // 36. loadMore deduplicates items and stops on empty / duplicate-only page
+    @MainActor
+    func testWorkerSalaryAdvancesLoadMoreDeduplicatesAndStops() async {
+        MockURLProtocol.reset()
+        let service = WorkerPortalService(httpClient: makeMockClient())
+        let vm = WorkerSalaryAdvancesViewModel(workerService: service)
+
+        let page1Json = #"{"ok":true,"page":1,"page_size":2,"total":5,"available_months":["2026-12"],"summary":{"total_count":5},"items":[{"request_id":"r1","voucher_code":"UL-1","requested_amount_vnd":"1000000","payment_method":"CASH","request_state":"OPEN","is_disbursed":false},{"request_id":"r2","voucher_code":"UL-2","requested_amount_vnd":"2000000","payment_method":"CASH","request_state":"OPEN","is_disbursed":false}]}"#
+        let page2DupAndNew = #"{"ok":true,"page":2,"page_size":2,"total":5,"available_months":["2026-12"],"summary":{"total_count":5},"items":[{"request_id":"r2","voucher_code":"UL-2","requested_amount_vnd":"2000000","payment_method":"CASH","request_state":"OPEN","is_disbursed":false},{"request_id":"r3","voucher_code":"UL-3","requested_amount_vnd":"3000000","payment_method":"CASH","request_state":"OPEN","is_disbursed":false}]}"#
+        let page3DupOnly = #"{"ok":true,"page":3,"page_size":2,"total":5,"available_months":["2026-12"],"summary":{"total_count":5},"items":[{"request_id":"r1","voucher_code":"UL-1","requested_amount_vnd":"1000000","payment_method":"CASH","request_state":"OPEN","is_disbursed":false}]}"#
+
+        MockURLProtocol.handler = { req in
+            let q = req.url?.query ?? ""
+            if q.contains("page=2") {
+                return (200, ["Content-Type": "application/json"], Data(page2DupAndNew.utf8))
+            }
+            if q.contains("page=3") {
+                return (200, ["Content-Type": "application/json"], Data(page3DupOnly.utf8))
+            }
+            return (200, ["Content-Type": "application/json"], Data(page1Json.utf8))
+        }
+
+        await vm.loadInitial()
+        XCTAssertEqual(vm.items.map(\.requestId), ["r1", "r2"])
+        XCTAssertTrue(vm.canLoadMore)
+
+        await vm.loadMore()
+        XCTAssertEqual(vm.items.map(\.requestId), ["r1", "r2", "r3"])
+        XCTAssertEqual(vm.total, 5)
+        XCTAssertTrue(vm.canLoadMore)
+
+        await vm.loadMore()
+        XCTAssertEqual(vm.items.map(\.requestId), ["r1", "r2", "r3"])
+        XCTAssertEqual(vm.total, 3)
+        XCTAssertFalse(vm.canLoadMore)
+
+        // Empty page also terminates pagination
+        let pageEmpty = #"{"ok":true,"page":2,"page_size":2,"total":10,"available_months":["2026-12"],"summary":{"total_count":10},"items":[]}"#
+        MockURLProtocol.handler = { req in
+            let q = req.url?.query ?? ""
+            if q.contains("page=2") {
+                return (200, ["Content-Type": "application/json"], Data(pageEmpty.utf8))
+            }
+            return (200, ["Content-Type": "application/json"], Data(page1Json.utf8))
+        }
+        await vm.loadInitial()
+        XCTAssertTrue(vm.canLoadMore)
+        await vm.loadMore()
+        XCTAssertEqual(vm.total, 2)
+        XCTAssertFalse(vm.canLoadMore)
+    }
+
+    // 37. HTTP 401 sets sessionExpired across loadInitial, loadMore, and loadEvidencePhoto
+    @MainActor
+    func testWorkerSalaryAdvancesSessionExpiredOn401() async {
+        MockURLProtocol.reset()
+        let service = WorkerPortalService(httpClient: makeMockClient())
+
+        // loadInitial 401
+        MockURLProtocol.handler = { _ in
+            (401, ["Content-Type": "application/json"], Data(#"{"code":"UNAUTHENTICATED"}"#.utf8))
+        }
+        let vm1 = WorkerSalaryAdvancesViewModel(workerService: service)
+        await vm1.loadInitial()
+        XCTAssertTrue(vm1.sessionExpired)
+
+        // loadMore 401
+        let page1Json = #"{"ok":true,"page":1,"page_size":1,"total":3,"available_months":["2026-12"],"summary":{"total_count":3},"items":[{"request_id":"r1","voucher_code":"UL-1","requested_amount_vnd":"1000000","payment_method":"CASH","request_state":"OPEN","is_disbursed":false}]}"#
+        MockURLProtocol.handler = { req in
+            if (req.url?.query ?? "").contains("page=2") {
+                return (401, ["Content-Type": "application/json"], Data(#"{"code":"UNAUTHENTICATED"}"#.utf8))
+            }
+            return (200, ["Content-Type": "application/json"], Data(page1Json.utf8))
+        }
+        let vm2 = WorkerSalaryAdvancesViewModel(workerService: service)
+        await vm2.loadInitial()
+        XCTAssertFalse(vm2.sessionExpired)
+        await vm2.loadMore()
+        XCTAssertTrue(vm2.sessionExpired)
+
+        // loadEvidencePhoto 401
+        MockURLProtocol.handler = { _ in
+            (401, ["Content-Type": "application/json"], Data(#"{"code":"UNAUTHENTICATED"}"#.utf8))
+        }
+        let vm3 = WorkerSalaryAdvancesViewModel(workerService: service)
+        await vm3.loadEvidencePhoto(requestId: "r1", version: 1, force: true)
+        XCTAssertTrue(vm3.sessionExpired)
+    }
+
+    // 38. formatEvidenceReviewStateLabel & Vendor/CTV denied /worker/salary-advances
+    func testWorkerSalaryAdvanceReviewLabelAndPartnerDeepLinkDenied() {
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceReviewStateLabel("REVIEWED"), "Đã đối chiếu chứng từ")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceReviewStateLabel("PENDING"), "Đang đối chiếu chứng từ")
+        XCTAssertNil(WorkerSalaryAdvanceContract.formatEvidenceReviewStateLabel("UNKNOWN_STATE"))
+        XCTAssertNil(WorkerSalaryAdvanceContract.formatEvidenceReviewStateLabel(nil))
+
+        let vendorActor = PortalActor(
+            appUserId: "u-v1",
+            displayName: "Vendor A",
+            workerAccount: nil,
+            partnerAccount: PartnerAccountInfo(
+                partnerKind: "VENDOR",
+                partnerCode: "va",
+                accountState: "ACTIVE",
+                mustChangePassword: false
+            )
+        )
+        let ctvActor = PortalActor(
+            appUserId: "u-c1",
+            displayName: "CTV B",
+            workerAccount: nil,
+            partnerAccount: PartnerAccountInfo(
+                partnerKind: "COLLABORATOR",
+                partnerCode: "cb",
+                accountState: "ACTIVE",
+                mustChangePassword: false
+            )
+        )
+
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", actor: vendorActor) {
+            XCTAssertEqual(fallback, .partnerRecruitment)
+        } else {
+            XCTFail("Expected vendor deep link to /worker/salary-advances to be denied")
+        }
+
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", actor: ctvActor) {
+            XCTAssertEqual(fallback, .partnerProfile)
+        } else {
+            XCTFail("Expected collaborator deep link to /worker/salary-advances to be denied")
+        }
     }
 }

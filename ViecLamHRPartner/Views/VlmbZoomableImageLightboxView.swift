@@ -37,27 +37,45 @@ struct VlmbImageLightboxTransform: Equatable {
         VlmbImageLightboxTransform(scale: minZoom, offset: .zero, rotationDegrees: 0)
     }
 
-    mutating func setScale(_ raw: CGFloat) {
+    static func clampOffset(_ offset: CGSize, scale: CGFloat, maxPanExtent: CGFloat) -> CGSize {
+        let clampedScale = clampZoom(scale)
+        guard clampedScale > minZoom + 0.001,
+              maxPanExtent.isFinite,
+              maxPanExtent > 0,
+              offset.width.isFinite,
+              offset.height.isFinite else {
+            return .zero
+        }
+        let bound = maxPanExtent * (clampedScale - minZoom) * 0.65
+        return CGSize(
+            width: min(max(offset.width, -bound), bound),
+            height: min(max(offset.height, -bound), bound)
+        )
+    }
+
+    mutating func setScale(_ raw: CGFloat, maxPanExtent: CGFloat? = nil) {
         let clamped = Self.clampZoom(raw)
         scale = clamped
         if clamped <= Self.minZoom + 0.001 {
             offset = .zero
+        } else if let maxPanExtent {
+            offset = Self.clampOffset(offset, scale: clamped, maxPanExtent: maxPanExtent)
         }
     }
 
-    mutating func zoomIn() {
-        setScale(scale + Self.zoomStep)
+    mutating func zoomIn(maxPanExtent: CGFloat? = nil) {
+        setScale(scale + Self.zoomStep, maxPanExtent: maxPanExtent)
     }
 
-    mutating func zoomOut() {
-        setScale(scale - Self.zoomStep)
+    mutating func zoomOut(maxPanExtent: CGFloat? = nil) {
+        setScale(scale - Self.zoomStep, maxPanExtent: maxPanExtent)
     }
 
-    mutating func toggleDoubleTapZoom() {
+    mutating func toggleDoubleTapZoom(maxPanExtent: CGFloat? = nil) {
         if scale > Self.minZoom + 0.05 {
-            setScale(Self.minZoom)
+            setScale(Self.minZoom, maxPanExtent: maxPanExtent)
         } else {
-            setScale(Self.doubleTapZoom)
+            setScale(Self.doubleTapZoom, maxPanExtent: maxPanExtent)
         }
     }
 
@@ -88,6 +106,7 @@ struct VlmbZoomableImageLightboxView: View {
     @State private var gestureBaseScale: CGFloat = VlmbImageLightboxTransform.minZoom
     @State private var gestureBaseOffset: CGSize = .zero
     @State private var isPinching: Bool = false
+    @State private var lastMaxPanExtent: CGFloat = 0
 
     init(
         title: String,
@@ -237,10 +256,23 @@ struct VlmbZoomableImageLightboxView: View {
                 .offset(transform.offset)
                 .frame(width: geo.size.width, height: geo.size.height)
                 .contentShape(Rectangle())
+                .onAppear {
+                    lastMaxPanExtent = maxPanExtent
+                }
+                .onChange(of: geo.size) { newSize in
+                    let nextExtent = max(newSize.width, newSize.height)
+                    lastMaxPanExtent = nextExtent
+                    transform.offset = VlmbImageLightboxTransform.clampOffset(
+                        transform.offset,
+                        scale: transform.scale,
+                        maxPanExtent: nextExtent
+                    )
+                    gestureBaseOffset = transform.offset
+                }
                 .onTapGesture(count: 2) {
                     HapticsManager.selection()
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        transform.toggleDoubleTapZoom()
+                        transform.toggleDoubleTapZoom(maxPanExtent: maxPanExtent)
                         syncGestureBaselines()
                     }
                 }
@@ -252,12 +284,12 @@ struct VlmbZoomableImageLightboxView: View {
                                 gestureBaseScale = transform.scale
                             }
                             let nextScale = VlmbImageLightboxTransform.clampZoom(gestureBaseScale * value)
-                            transform.setScale(nextScale)
+                            transform.setScale(nextScale, maxPanExtent: maxPanExtent)
                         }
                         .onEnded { _ in
                             isPinching = false
                             withAnimation(.easeOut(duration: 0.18)) {
-                                transform.setScale(transform.scale)
+                                transform.setScale(transform.scale, maxPanExtent: maxPanExtent)
                                 syncGestureBaselines()
                             }
                         }
@@ -268,17 +300,27 @@ struct VlmbZoomableImageLightboxView: View {
                             guard !isPinching, transform.scale > VlmbImageLightboxTransform.minZoom + 0.01 else {
                                 return
                             }
-                            let boundX = maxPanExtent * (transform.scale - 1.0) * 0.65
-                            let boundY = maxPanExtent * (transform.scale - 1.0) * 0.65
-                            let nextX = clamp(gestureBaseOffset.width + value.translation.width, lower: -boundX, upper: boundX)
-                            let nextY = clamp(gestureBaseOffset.height + value.translation.height, lower: -boundY, upper: boundY)
-                            transform.offset = CGSize(width: nextX, height: nextY)
+                            let rawOffset = CGSize(
+                                width: gestureBaseOffset.width + value.translation.width,
+                                height: gestureBaseOffset.height + value.translation.height
+                            )
+                            transform.offset = VlmbImageLightboxTransform.clampOffset(
+                                rawOffset,
+                                scale: transform.scale,
+                                maxPanExtent: maxPanExtent
+                            )
                         }
                         .onEnded { _ in
                             if transform.scale <= VlmbImageLightboxTransform.minZoom + 0.01 {
                                 withAnimation(.easeOut(duration: 0.16)) {
                                     transform.offset = .zero
                                 }
+                            } else {
+                                transform.offset = VlmbImageLightboxTransform.clampOffset(
+                                    transform.offset,
+                                    scale: transform.scale,
+                                    maxPanExtent: maxPanExtent
+                                )
                             }
                             gestureBaseOffset = transform.offset
                         }
@@ -299,7 +341,7 @@ struct VlmbZoomableImageLightboxView: View {
                 id: "vlmb_lightbox_zoom_out_button"
             ) {
                 withAnimation(.easeOut(duration: 0.2)) {
-                    transform.zoomOut()
+                    transform.zoomOut(maxPanExtent: lastMaxPanExtent)
                     syncGestureBaselines()
                 }
             }
@@ -311,7 +353,7 @@ struct VlmbZoomableImageLightboxView: View {
                 id: "vlmb_lightbox_zoom_in_button"
             ) {
                 withAnimation(.easeOut(duration: 0.2)) {
-                    transform.zoomIn()
+                    transform.zoomIn(maxPanExtent: lastMaxPanExtent)
                     syncGestureBaselines()
                 }
             }
@@ -383,9 +425,5 @@ struct VlmbZoomableImageLightboxView: View {
     private func syncGestureBaselines() {
         gestureBaseScale = transform.scale
         gestureBaseOffset = transform.offset
-    }
-
-    private func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
-        min(max(value, lower), upper)
     }
 }

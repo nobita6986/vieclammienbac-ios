@@ -210,7 +210,7 @@ struct WorkerAttendanceView: View {
         )) { item in
             VlmbZoomableImageLightboxView(
                 title: "Ảnh xác thực chấm công",
-                image: viewModel.previewPhotoData.flatMap { UIImage(data: $0) },
+                image: viewModel.previewPhotoImage,
                 loading: viewModel.previewPhotoLoading,
                 errorMessage: viewModel.previewPhotoExpired
                     ? (viewModel.previewPhotoError ?? WorkerPortalService.expiredPhotoNotice)

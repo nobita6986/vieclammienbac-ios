@@ -21,8 +21,12 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
     @Published var evidenceErrorsByKey: [String: String] = [:]
     @Published var loadingEvidenceKeys: Set<String> = []
 
+    static let maxCachedEvidencePhotos = 30
+
     private let workerService: WorkerPortalService
     private var loadToken: Int = 0
+    private var evidenceLoadTokens: [String: Int] = [:]
+    private var evidenceImageOrder: [String] = []
 
     init(workerService: WorkerPortalService) {
         self.workerService = workerService
@@ -39,8 +43,15 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
     func selectMonth(_ month: String?) async {
         let normalized = month?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let next = (normalized?.uppercased() == "ALL") ? nil : normalized
-        guard next != selectedMonth || featureNotEnabled || errorMessage != nil else { return }
+        let monthChanged = (next != selectedMonth)
+        guard monthChanged || featureNotEnabled || errorMessage != nil else { return }
         selectedMonth = next
+        if monthChanged {
+            items = []
+            page = 1
+            total = 0
+            errorMessage = nil
+        }
         await loadInitial()
     }
 
@@ -53,9 +64,10 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
         isLoadingMore = false
         errorMessage = nil
         featureNotEnabled = false
+        evidenceErrorsByKey = [:]
 
         defer {
-            if token == loadToken && !Task.isCancelled {
+            if token == loadToken {
                 loading = false
             }
         }
@@ -86,6 +98,9 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
             if err.statusCode == 404 {
                 featureNotEnabled = true
                 items = []
+                summary = .zero
+                availableMonths = []
+                page = 1
                 total = 0
                 errorMessage = nil
                 return
@@ -107,7 +122,7 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
         errorMessage = nil
 
         defer {
-            if token == loadToken && !Task.isCancelled {
+            if token == loadToken {
                 isLoadingMore = false
             }
         }
@@ -120,7 +135,8 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
             )
             guard token == loadToken && !Task.isCancelled else { return }
             var seen = Set(items.map(\.requestId))
-            let merged = items + res.items.filter { seen.insert($0.requestId).inserted }
+            let newItems = res.items.filter { seen.insert($0.requestId).inserted }
+            let merged = items + newItems
             items = merged
             summary = res.summary
             if !res.availableMonths.isEmpty {
@@ -128,7 +144,11 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
             }
             page = res.page
             pageSize = res.pageSize
-            total = max(res.total, merged.count)
+            if res.items.isEmpty || newItems.isEmpty {
+                total = merged.count
+            } else {
+                total = max(res.total, merged.count)
+            }
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
@@ -149,34 +169,53 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
         if !force && (evidenceImagesByKey[key] != nil || loadingEvidenceKeys.contains(key)) {
             return
         }
+        let nextToken = (evidenceLoadTokens[key] ?? 0) + 1
+        evidenceLoadTokens[key] = nextToken
         loadingEvidenceKeys.insert(key)
         evidenceErrorsByKey[key] = nil
-        defer { loadingEvidenceKeys.remove(key) }
+        defer {
+            if evidenceLoadTokens[key] == nextToken {
+                loadingEvidenceKeys.remove(key)
+            }
+        }
 
         do {
             let data = try await workerService.fetchSalaryAdvanceEvidencePhoto(
                 requestId: requestId,
                 version: version
             )
+            guard evidenceLoadTokens[key] == nextToken, !Task.isCancelled else { return }
             let decoded = await Task.detached(priority: .utility) {
                 UIImage(data: data)
             }.value
-            guard !Task.isCancelled else { return }
+            guard evidenceLoadTokens[key] == nextToken, !Task.isCancelled else { return }
             if let decoded {
-                evidenceImagesByKey[key] = decoded
+                storeCachedEvidenceImage(decoded, forKey: key)
             } else {
                 evidenceErrorsByKey[key] = "Không mở được ảnh."
             }
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
+            guard evidenceLoadTokens[key] == nextToken else { return }
             if err.isSessionExpired {
                 sessionExpired = true
                 return
             }
             evidenceErrorsByKey[key] = err.message
         } catch {
+            guard evidenceLoadTokens[key] == nextToken else { return }
             evidenceErrorsByKey[key] = "Lỗi tải ảnh."
+        }
+    }
+
+    private func storeCachedEvidenceImage(_ image: UIImage, forKey key: String) {
+        evidenceImagesByKey[key] = image
+        evidenceImageOrder.removeAll { $0 == key }
+        evidenceImageOrder.append(key)
+        while evidenceImageOrder.count > Self.maxCachedEvidencePhotos {
+            let evicted = evidenceImageOrder.removeFirst()
+            evidenceImagesByKey.removeValue(forKey: evicted)
         }
     }
 }
@@ -245,8 +284,10 @@ struct WorkerSalaryAdvancesView: View {
                                 )
                         }
 
-                        ForEach(viewModel.items) { item in
-                            salaryAdvanceCard(item)
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            ForEach(viewModel.items) { item in
+                                salaryAdvanceCard(item)
+                            }
                         }
 
                         if viewModel.canLoadMore {
@@ -559,14 +600,13 @@ struct WorkerSalaryAdvancesView: View {
 
         return Button {
             HapticsManager.lightImpact()
-            if image != nil {
-                activeLightbox = SalaryAdvanceLightboxItem(
-                    requestId: item.requestId,
-                    voucherCode: item.voucherCode,
-                    version: photo.version,
-                    evidenceKind: photo.evidenceKind
-                )
-            } else {
+            activeLightbox = SalaryAdvanceLightboxItem(
+                requestId: item.requestId,
+                voucherCode: item.voucherCode,
+                version: photo.version,
+                evidenceKind: photo.evidenceKind
+            )
+            if image == nil && !isLoading {
                 Task {
                     await viewModel.loadEvidencePhoto(
                         requestId: item.requestId,

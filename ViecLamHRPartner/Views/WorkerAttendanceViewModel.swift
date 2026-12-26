@@ -48,6 +48,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
     @Published var showCameraSheet: Bool = false
     @Published var previewPhotoEventId: String? = nil
     @Published var previewPhotoData: Data? = nil
+    @Published var previewPhotoImage: UIImage? = nil
     @Published var previewPhotoLoading: Bool = false
     @Published var previewPhotoError: String? = nil
     @Published var previewPhotoExpired: Bool = false
@@ -520,15 +521,28 @@ final class WorkerAttendanceViewModel: ObservableObject {
     func loadPhotoPreview(eventId: String) async {
         previewPhotoEventId = eventId
         previewPhotoData = nil
+        previewPhotoImage = nil
         previewPhotoError = nil
         previewPhotoExpired = false
         previewPhotoLoading = true
-        defer { previewPhotoLoading = false }
+        defer {
+            if previewPhotoEventId == eventId {
+                previewPhotoLoading = false
+            }
+        }
         do {
-            previewPhotoData = try await workerService.fetchAttendancePhoto(eventId: eventId)
+            let bytes = try await workerService.fetchAttendancePhoto(eventId: eventId)
+            guard previewPhotoEventId == eventId, !Task.isCancelled else { return }
+            previewPhotoData = bytes
+            let decoded = await Task.detached(priority: .utility) {
+                UIImage(data: bytes)
+            }.value
+            guard previewPhotoEventId == eventId, !Task.isCancelled else { return }
+            previewPhotoImage = decoded
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
+            guard previewPhotoEventId == eventId else { return }
             if err.isSessionExpired {
                 previewPhotoEventId = nil
                 onSessionExpired()
@@ -541,6 +555,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
                 previewPhotoError = err.message
             }
         } catch {
+            guard previewPhotoEventId == eventId else { return }
             previewPhotoError = "Không tải được ảnh chấm công."
         }
     }
