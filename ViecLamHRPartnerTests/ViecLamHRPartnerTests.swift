@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreLocation
 import XCTest
 @testable import ViecLamHRPartner
@@ -77,16 +78,19 @@ final class MockURLProtocol: URLProtocol {
 }
 
 final class MockLocationProvider: AttendanceLocationProvider {
+    var onAuthorizationChanged: (() -> Void)?
     var enabled = true
     var status: CLAuthorizationStatus = .authorizedWhenInUse
     var fullAccuracy = true
     var nextResults: [Result<CapturedGpsFix, LocationCaptureIssue>] = []
     var captureCalls = 0
+    var requestAuthCalls = 0
 
     func isLocationEnabled() -> Bool { enabled }
+    func isLocationEnabledAsync() async -> Bool { enabled }
     func authorizationStatus() -> CLAuthorizationStatus { status }
     func isFullAccuracyAuthorized() -> Bool { fullAccuracy }
-    func requestWhenInUseAuthorization() {}
+    func requestWhenInUseAuthorization() { requestAuthCalls += 1 }
 
     func captureFreshFix(maxGpsAgeSeconds: Int, maxAccuracyMeters: Int) async -> Result<CapturedGpsFix, LocationCaptureIssue> {
         captureCalls += 1
@@ -102,6 +106,19 @@ final class MockLocationProvider: AttendanceLocationProvider {
                 capturedAtIsoUtc: "2026-12-03T08:00:00.000Z"
             )
         )
+    }
+}
+
+final class MockCameraPermissionProvider: AttendanceCameraPermissionProvider {
+    var status: AVAuthorizationStatus = .authorized
+    var requestAccessCalls = 0
+    var grantOnRequest = true
+
+    func authorizationStatus() -> AVAuthorizationStatus { status }
+    func requestAccess() async -> Bool {
+        requestAccessCalls += 1
+        status = grantOnRequest ? .authorized : .denied
+        return grantOnRequest
     }
 }
 
@@ -435,6 +452,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         let vm = WorkerAttendanceViewModel(
             workerService: service,
             locationProvider: locProvider,
+            cameraPermissionProvider: MockCameraPermissionProvider(),
             uuidProvider: { seq += 1; return "req-\(seq)" }
         )
 
@@ -523,7 +541,8 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let vm = WorkerAttendanceViewModel(
             workerService: WorkerPortalService(httpClient: makeMockClient()),
-            locationProvider: MockLocationProvider()
+            locationProvider: MockLocationProvider(),
+            cameraPermissionProvider: MockCameraPermissionProvider()
         )
         await vm.loadAll()
         XCTAssertEqual(vm.attContext?.openShift?.checkoutAllowed, false)
@@ -595,7 +614,8 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let vm = WorkerAttendanceViewModel(
             workerService: WorkerPortalService(httpClient: makeMockClient()),
-            locationProvider: MockLocationProvider()
+            locationProvider: MockLocationProvider(),
+            cameraPermissionProvider: MockCameraPermissionProvider()
         )
         await vm.loadAll(prefetchGps: false)
         // Default "Tất cả" shows all shifts; selecting a date filters to that day
@@ -811,7 +831,8 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let vm = WorkerAttendanceViewModel(
             workerService: WorkerPortalService(httpClient: makeMockClient()),
-            locationProvider: MockLocationProvider()
+            locationProvider: MockLocationProvider(),
+            cameraPermissionProvider: MockCameraPermissionProvider()
         )
         await vm.loadAll()
 
@@ -1371,7 +1392,8 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let vm = WorkerAttendanceViewModel(
             workerService: WorkerPortalService(httpClient: client),
-            locationProvider: MockLocationProvider()
+            locationProvider: MockLocationProvider(),
+            cameraPermissionProvider: MockCameraPermissionProvider()
         )
         await vm.loadAll(prefetchGps: false)
         XCTAssertNil(vm.contextError)
@@ -1915,6 +1937,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         let vm = WorkerAttendanceViewModel(
             workerService: WorkerPortalService(httpClient: makeMockClient()),
             locationProvider: MockLocationProvider(),
+            cameraPermissionProvider: MockCameraPermissionProvider(),
             nowProvider: { fixedNow }
         )
 
@@ -4225,5 +4248,122 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(payload["candidate_name"] as? String, "Nguyễn Văn F")
         XCTAssertEqual(payload["candidate_phone"] as? String, "0912345678")
         XCTAssertEqual(payload["note"] as? String, "Khu vực Bắc Ninh, muốn làm ca ngày")
+    }
+
+    // 42. UAT Hotfix 6: Proactive Attendance permissions (Location + Camera), recovery states, Settings URL & foreground refresh
+    @MainActor
+    func testUatHotfix6AttendancePermissionsProactiveSequenceRecoveryAndForegroundRefresh() async {
+        // Info.plist usage descriptions present in Vietnamese
+        let locUsage = Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") as? String
+        let camUsage = Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String
+        XCTAssertFalse((locUsage ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        XCTAssertFalse((camUsage ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if path == "/api/worker/attendance/context" {
+                let ctx: [String: Any] = [
+                    "worker_account_id": "w-perm-1",
+                    "server_now": "2026-12-27T08:00:00Z",
+                    "today_vn": "2026-12-27",
+                    "eligible_episodes": [[
+                        "entry_id": "ep-perm-1",
+                        "employee_code": "NV01",
+                        "first_work_date": "2026-12-01",
+                        "project_id": "p1",
+                        "project_display_name": "Nhà máy Alpha",
+                        "project_version": 1,
+                        "location": ["radius_meters": 200]
+                    ]],
+                    "selection_required": false,
+                    "ineligible_episodes": [],
+                    "h_max_hours": 16,
+                    "photo_required": true,
+                    "gps_policy": ["max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60]
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: ctx))
+            }
+            if path == "/api/worker/attendance/history" {
+                return (200, ["Content-Type": "application/json"], Data(#"{"items":[],"has_more":false}"#.utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        // 1. Entering Chấm công proactively requests Location FIRST (loop-guarded), then Camera once Location resolves
+        let loc = MockLocationProvider()
+        loc.enabled = true
+        loc.status = .notDetermined
+        loc.fullAccuracy = true
+
+        let cam = MockCameraPermissionProvider()
+        cam.status = .notDetermined
+        cam.grantOnRequest = true
+
+        let vm = WorkerAttendanceViewModel(
+            workerService: WorkerPortalService(httpClient: makeMockClient()),
+            locationProvider: loc,
+            cameraPermissionProvider: cam
+        )
+        await vm.loadAll(prefetchGps: true)
+        XCTAssertEqual(loc.requestAuthCalls, 1)
+        XCTAssertEqual(cam.requestAccessCalls, 0, "Camera prompt must wait until Location prompt settles")
+        XCTAssertTrue(vm.showPermissionGrantButton)
+        XCTAssertFalse(vm.showPermissionSettingsButton)
+
+        // Loop guard: reloading while still .notDetermined does NOT spam requestWhenInUseAuthorization
+        await vm.loadAll(prefetchGps: true)
+        XCTAssertEqual(loc.requestAuthCalls, 1)
+
+        // User grants Location -> automatically triggers Camera prompt and acquires GPS fix
+        loc.status = .authorizedWhenInUse
+        await vm.handleLocationAuthorizationChanged()
+        XCTAssertEqual(cam.requestAccessCalls, 1)
+        XCTAssertEqual(vm.cameraAuthStatus, .authorized)
+        XCTAssertNotNil(vm.prefetchedGps)
+        XCTAssertNil(vm.permissionRecoveryTitle)
+        XCTAssertEqual(vm.settingsUrlString, UIApplication.openSettingsURLString)
+
+        // 2. Device Location Services OFF -> Settings recovery state
+        loc.enabled = false
+        await vm.refreshOnForeground()
+        XCTAssertEqual(vm.permissionRecoveryTitle, "Vị trí trên điện thoại đang tắt")
+        XCTAssertTrue(vm.showPermissionSettingsButton)
+        XCTAssertFalse(vm.showPermissionGrantButton)
+
+        // 3. Location denied + Camera denied -> combined recovery banner
+        loc.enabled = true
+        loc.status = .denied
+        cam.status = .denied
+        await vm.refreshOnForeground()
+        XCTAssertEqual(vm.permissionRecoveryTitle, "Chưa cấp quyền Vị trí GPS và Camera")
+        XCTAssertTrue(vm.showPermissionSettingsButton)
+
+        // 4. Location reduced accuracy -> precise location recovery banner
+        loc.status = .authorizedWhenInUse
+        loc.fullAccuracy = false
+        cam.status = .authorized
+        await vm.refreshOnForeground()
+        XCTAssertEqual(vm.permissionRecoveryTitle, "Cần bật Vị trí chính xác")
+        XCTAssertTrue(vm.showPermissionSettingsButton)
+
+        // 5. Camera denied blocks camera sheet and shows Settings recovery on punch tap
+        loc.fullAccuracy = true
+        cam.status = .denied
+        await vm.refreshOnForeground()
+        XCTAssertEqual(vm.permissionRecoveryTitle, "Chưa cấp quyền Camera")
+        vm.beginPunchFlow()
+        XCTAssertFalse(vm.showCameraSheet)
+        XCTAssertTrue(vm.showOpenAppSettingsButton)
+        XCTAssertEqual(vm.punchError, "Cho phép dùng Camera trong Cài đặt ứng dụng để chụp ảnh chấm công.")
+
+        // 6. Returning from Settings with all permissions granted clears error flags & acquires GPS automatically
+        loc.captureCalls = 0
+        cam.status = .authorized
+        await vm.refreshOnForeground()
+        XCTAssertNil(vm.permissionRecoveryTitle)
+        XCTAssertFalse(vm.showOpenAppSettingsButton)
+        XCTAssertEqual(loc.captureCalls, 1)
+        XCTAssertNotNil(vm.prefetchedGps)
     }
 }
