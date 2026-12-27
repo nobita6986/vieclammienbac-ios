@@ -231,7 +231,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         )
         XCTAssertEqual(
             PortalRouteGuard.tabsForRole(worker),
-            [.jobs, .workerPayroll, .workerReferrals, .workerProfile]
+            [.jobs, .workerPayroll, .workerAttendance, .workerReferrals, .workerProfile]
         )
         XCTAssertEqual(PortalRouteGuard.defaultLandingTab(worker), .jobs)
 
@@ -4031,8 +4031,8 @@ final class ViecLamHRPartnerTests: XCTestCase {
         )
 
         let workerTabs = PortalRouteGuard.tabsForRole(worker)
-        XCTAssertEqual(workerTabs, [.jobs, .workerPayroll, .workerReferrals, .workerProfile])
-        XCTAssertEqual(workerTabs.map(\.label), ["Việc làm", "Ứng lương", "Giới thiệu", "Hồ sơ"])
+        XCTAssertEqual(workerTabs, [.jobs, .workerPayroll, .workerAttendance, .workerReferrals, .workerProfile])
+        XCTAssertEqual(workerTabs.map(\.label), ["Việc làm", "Ứng lương", "Chấm công", "Giới thiệu", "Hồ sơ"])
         XCTAssertEqual(PortalRouteGuard.defaultLandingTab(worker), .jobs)
         XCTAssertEqual(PortalRouteGuard.defaultLandingTab(nil), .jobs)
         XCTAssertEqual(PortalRouteGuard.resolvePostLoginNavigation(actor: worker, pendingDeepLink: nil).tab, .jobs)

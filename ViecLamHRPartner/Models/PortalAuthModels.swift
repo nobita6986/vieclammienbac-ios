@@ -164,7 +164,7 @@ enum PortalRouteGuard {
             return [.jobs, .intro, .contact, .login]
         }
         if actor.isWorker {
-            return [.jobs, .workerPayroll, .workerReferrals, .workerProfile]
+            return [.jobs, .workerPayroll, .workerAttendance, .workerReferrals, .workerProfile]
         }
         if actor.isVendor {
             return [.jobs, .partnerRecruitment, .partnerWorkers, .partnerFinance, .partnerProfile]

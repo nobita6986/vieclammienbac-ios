@@ -127,7 +127,6 @@ struct PortalAppShellView: View {
         let highlightedBottomTab: PortalAppTab = (
             effectiveTab == .workerComplaints
             || effectiveTab == .workerEpisodes
-            || effectiveTab == .workerAttendance
         )
             ? .workerProfile
             : effectiveTab
