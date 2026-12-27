@@ -7,6 +7,7 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
     @Published var summary: WorkerSalaryAdvanceSummary = .zero
     @Published var availableMonths: [String] = []
     @Published var selectedMonth: String? = nil
+    @Published var lifetimeDisbursedAmountVnd: String? = nil
     @Published var page: Int = 1
     @Published var pageSize: Int = 25
     @Published var total: Int = 0
@@ -24,12 +25,28 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
     static let maxCachedEvidencePhotos = 30
 
     private let workerService: WorkerPortalService
+    private let currentMonthProvider: () -> String
+    private var hasResolvedInitialMonth: Bool = false
     private var loadToken: Int = 0
     private var evidenceLoadTokens: [String: Int] = [:]
     private var evidenceImageOrder: [String] = []
 
-    init(workerService: WorkerPortalService) {
+    init(
+        workerService: WorkerPortalService,
+        currentMonthProvider: @escaping () -> String = { PartnerFinanceFormatters.currentYearMonthVn() }
+    ) {
         self.workerService = workerService
+        self.currentMonthProvider = currentMonthProvider
+    }
+
+    var displaySummary: WorkerSalaryAdvanceDisplaySummary {
+        WorkerSalaryAdvanceContract.computeDisplaySummary(
+            items: items,
+            totalItemsInPeriod: total,
+            serverSummary: summary,
+            selectedMonth: selectedMonth,
+            lifetimeDisbursedAmountVnd: lifetimeDisbursedAmountVnd
+        )
     }
 
     var canLoadMore: Bool {
@@ -44,6 +61,7 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
         let normalized = month?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let next = (normalized?.uppercased() == "ALL") ? nil : normalized
         let monthChanged = (next != selectedMonth)
+        hasResolvedInitialMonth = true
         guard monthChanged || featureNotEnabled || errorMessage != nil else { return }
         selectedMonth = next
         if monthChanged {
@@ -58,7 +76,8 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
     func loadInitial() async {
         loadToken += 1
         let token = loadToken
-        let targetMonth = selectedMonth
+        let shouldResolveDefaultMonth = !hasResolvedInitialMonth && selectedMonth == nil
+        let targetMonth = shouldResolveDefaultMonth ? nil : selectedMonth
 
         loading = true
         isLoadingMore = false
@@ -79,11 +98,51 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
                 pageSize: pageSize
             )
             guard token == loadToken && !Task.isCancelled else { return }
+
+            let sortedMonths = res.availableMonths.sorted(by: >)
+            if !sortedMonths.isEmpty || targetMonth == nil {
+                availableMonths = sortedMonths
+            }
+
+            if targetMonth == nil {
+                let lifetime = WorkerSalaryAdvanceContract.computeDisplaySummary(
+                    items: res.items,
+                    totalItemsInPeriod: res.total,
+                    serverSummary: res.summary,
+                    selectedMonth: nil,
+                    lifetimeDisbursedAmountVnd: nil
+                )
+                lifetimeDisbursedAmountVnd = lifetime.disbursedAmountVnd
+            }
+
+            if shouldResolveDefaultMonth {
+                hasResolvedInitialMonth = true
+                if let defaultMonth = WorkerSalaryAdvanceContract.resolveDefaultMonth(
+                    availableMonths: sortedMonths,
+                    currentMonthVn: currentMonthProvider()
+                ) {
+                    selectedMonth = defaultMonth
+                    let monthRes = try await workerService.fetchSalaryAdvances(
+                        month: defaultMonth,
+                        page: 1,
+                        pageSize: pageSize
+                    )
+                    guard token == loadToken && !Task.isCancelled else { return }
+                    let monthSorted = monthRes.availableMonths.sorted(by: >)
+                    if !monthSorted.isEmpty {
+                        availableMonths = monthSorted
+                    }
+                    items = monthRes.items
+                    summary = monthRes.summary
+                    page = monthRes.page
+                    pageSize = monthRes.pageSize
+                    total = monthRes.total
+                    return
+                }
+            }
+
             items = res.items
             summary = res.summary
-            if !res.availableMonths.isEmpty || targetMonth == nil {
-                availableMonths = res.availableMonths
-            }
             page = res.page
             pageSize = res.pageSize
             total = res.total
@@ -97,9 +156,11 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
             }
             if err.statusCode == 404 {
                 featureNotEnabled = true
+                hasResolvedInitialMonth = false
                 items = []
                 summary = .zero
                 availableMonths = []
+                lifetimeDisbursedAmountVnd = nil
                 page = 1
                 total = 0
                 errorMessage = nil
@@ -140,7 +201,7 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
             items = merged
             summary = res.summary
             if !res.availableMonths.isEmpty {
-                availableMonths = res.availableMonths
+                availableMonths = res.availableMonths.sorted(by: >)
             }
             page = res.page
             pageSize = res.pageSize
@@ -345,27 +406,31 @@ struct WorkerSalaryAdvancesView: View {
     }
 
     private var kpiSummaryCard: some View {
-        let s = viewModel.summary
+        let ds = viewModel.displaySummary
+        let periodLabel = viewModel.selectedMonth.map {
+            WorkerSalaryAdvanceContract.formatSalaryAdvanceMonthLabel($0)
+        } ?? "Tất cả"
+
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Đã nhận ứng")
+                    Text(WorkerSalaryAdvanceContract.disbursedCardTitle)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(SemanticColors.heroIncomeText.opacity(0.9))
-                    Text(PartnerFinanceFormatters.formatVndMinor(s.disbursedAmountVnd))
+                    Text(PartnerFinanceFormatters.formatVndMinor(ds.disbursedAmountVnd))
                         .font(.title2.weight(.heavy).monospacedDigit())
                         .foregroundStyle(SemanticColors.heroIncomeText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
+                    Text("\(ds.disbursedCount) phiếu đã nhận · \(periodLabel)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(SemanticColors.heroIncomeText.opacity(0.85))
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                HrpStatusBadge(
-                    text: "\(s.disbursedCount) phiếu đã chi",
-                    icon: "checkmark.circle.fill",
-                    containerColor: SemanticColors.successBg,
-                    contentColor: SemanticColors.successText,
-                    borderColor: SemanticColors.successBorder
-                )
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(SemanticColors.successText)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -380,22 +445,18 @@ struct WorkerSalaryAdvancesView: View {
 
             HStack(spacing: 8) {
                 kpiMiniTile(
-                    title: "Tháng này",
-                    value: PartnerFinanceFormatters.formatVndMinor(s.thisMonthAmountVnd),
-                    subtitle: nil,
-                    valueColor: themeStore.palette.primaryDark
-                )
-                kpiMiniTile(
-                    title: "Đã duyệt",
-                    value: PartnerFinanceFormatters.formatVndMinor(s.approvedAmountVnd),
-                    subtitle: "\(s.approvedCount) phiếu",
-                    valueColor: SemanticColors.infoText
-                )
-                kpiMiniTile(
-                    title: "Chờ xử lý",
-                    value: "\(s.pendingCount)",
-                    subtitle: "phiếu",
+                    title: WorkerSalaryAdvanceContract.waitingCardTitle,
+                    value: ds.waitingDisplayValue,
+                    subtitle: ds.waitingDisplaySubtitle,
                     valueColor: SemanticColors.warningText
+                )
+                kpiMiniTile(
+                    title: ds.secondaryRightTitle,
+                    value: ds.secondaryRightValue,
+                    subtitle: ds.secondaryRightSubtitle,
+                    valueColor: ds.shouldShowLifetimeDisbursedCard
+                        ? themeStore.palette.primaryDark
+                        : SemanticColors.infoText
                 )
             }
         }
@@ -438,13 +499,6 @@ struct WorkerSalaryAdvancesView: View {
     private var monthFilterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                monthChip(
-                    title: "Tất cả",
-                    selected: viewModel.selectedMonth == nil,
-                    id: "salary_advance_month_chip_ALL"
-                ) {
-                    Task { await viewModel.selectMonth(nil) }
-                }
                 ForEach(viewModel.availableMonths, id: \.self) { ym in
                     monthChip(
                         title: WorkerSalaryAdvanceContract.formatSalaryAdvanceMonthLabel(ym),
@@ -453,6 +507,13 @@ struct WorkerSalaryAdvancesView: View {
                     ) {
                         Task { await viewModel.selectMonth(ym) }
                     }
+                }
+                monthChip(
+                    title: "Tất cả",
+                    selected: viewModel.selectedMonth == nil,
+                    id: "salary_advance_month_chip_ALL"
+                ) {
+                    Task { await viewModel.selectMonth(nil) }
                 }
             }
         }
@@ -546,7 +607,7 @@ struct WorkerSalaryAdvancesView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 if let eff = item.effectiveDate?.nilIfEmpty {
-                    metaDateRow("Ngày đề nghị", value: AttendanceDateUtils.formatIsoDateVi(eff))
+                    metaDateRow(WorkerSalaryAdvanceContract.effectiveDateLabel, value: AttendanceDateUtils.formatIsoDateVi(eff))
                 }
                 if let disbursedAt = item.disbursedAt?.nilIfEmpty {
                     metaDateRow("Đã chi lúc", value: AttendanceDateUtils.formatTimestampVi(disbursedAt))

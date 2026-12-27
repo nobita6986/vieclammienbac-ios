@@ -136,33 +136,36 @@ struct VlmbZoomableImageLightboxView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                topBar
-
-                ZStack {
-                    if loading {
-                        VStack(spacing: 12) {
-                            ProgressView()
-                                .tint(.white)
-                                .scaleEffect(1.2)
-                            Text("Đang tải ảnh…")
-                                .font(.subheadline)
-                                .foregroundStyle(Color.white.opacity(0.85))
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if let errorMessage {
-                        errorStateView(message: errorMessage)
-                    } else if let image {
-                        imageCanvas(image: image)
-                    } else {
-                        errorStateView(message: "Không hiển thị được ảnh.")
+            ZStack {
+                if loading {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(1.2)
+                        Text("Đang tải ảnh…")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.white.opacity(0.85))
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let errorMessage {
+                    errorStateView(message: errorMessage)
+                } else if let image {
+                    imageCanvas(image: image)
+                } else {
+                    errorStateView(message: "Không hiển thị được ảnh.")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .safeAreaInset(edge: .top, spacing: 0) {
+                topBar
+                    .background(Color.black.opacity(0.62))
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if image != nil && !loading && errorMessage == nil {
                     controlsBar
+                        .frame(maxWidth: .infinity)
+                        .background(Color.black.opacity(0.62))
                 }
             }
         }
@@ -333,7 +336,7 @@ struct VlmbZoomableImageLightboxView: View {
         let canZoomIn = transform.scale < VlmbImageLightboxTransform.maxZoom - 0.001
         let canReset = !transform.isDefault
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 4) {
             controlButton(
                 icon: "minus.magnifyingglass",
                 label: "Thu nhỏ",
@@ -383,12 +386,14 @@ struct VlmbZoomableImageLightboxView: View {
                 }
             }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.16), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.7))
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.white.opacity(0.14), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .accessibilityIdentifier("vlmb_lightbox_controls_bar")
     }
 
     private func controlButton(
@@ -403,18 +408,19 @@ struct VlmbZoomableImageLightboxView: View {
             HapticsManager.selection()
             action()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.subheadline.weight(.semibold))
                 if let title {
                     Text(title)
                         .font(.caption.weight(.bold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
             }
             .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.38))
-            .padding(.horizontal, title != nil ? 10 : 0)
-            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, title != nil ? 8 : 0)
+            .frame(minWidth: 40, minHeight: 40)
             .contentShape(Rectangle())
         }
         .disabled(!enabled)

@@ -214,9 +214,9 @@ final class ViecLamHRPartnerTests: XCTestCase {
         )
         XCTAssertEqual(
             PortalRouteGuard.tabsForRole(worker),
-            [.jobs, .workerPayroll, .workerAttendance, .workerEpisodes, .workerProfile]
+            [.jobs, .workerPayroll, .workerReferrals, .workerProfile]
         )
-        XCTAssertEqual(PortalRouteGuard.defaultLandingTab(worker), .workerAttendance)
+        XCTAssertEqual(PortalRouteGuard.defaultLandingTab(worker), .jobs)
 
         let vendor = PortalActor(
             appUserId: "v1",
@@ -278,7 +278,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertNil(vendorPostLogin.warningMessage)
 
         let workerPostLogin = PortalRouteGuard.resolvePostLoginNavigation(actor: worker, pendingDeepLink: deferredFinance)
-        XCTAssertEqual(workerPostLogin.tab, .workerAttendance)
+        XCTAssertEqual(workerPostLogin.tab, .jobs)
         XCTAssertNotNil(workerPostLogin.warningMessage)
     }
 
@@ -3694,7 +3694,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceKindLabel("CASH_HANDOVER_PHOTO"), "Ảnh nhận tiền mặt")
         XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceKindLabel("UNKNOWN_KIND"), "Ảnh chứng từ")
 
-        XCTAssertEqual(PortalAppTab.workerPayroll.label, "Lương & Ứng")
+        XCTAssertEqual(PortalAppTab.workerPayroll.label, "Ứng lương")
 
         let workerActor = PortalActor(
             appUserId: "u-w1",
@@ -3990,5 +3990,240 @@ final class ViecLamHRPartnerTests: XCTestCase {
         } else {
             XCTFail("Expected collaborator deep link to /worker/salary-advances to be denied")
         }
+    }
+
+    // 39. UAT Hotfix 1 & 4: Default tab = Jobs, 4 clean worker tabs, History in Profile, no back arrow on Referrals tab
+    @MainActor
+    func testUatHotfix1And4DefaultTabJobsFourTabsProfileHistoryAndNoReferralsBack() {
+        let worker = PortalActor(
+            appUserId: "w-hotfix-1",
+            displayName: "NLĐ Hotfix",
+            workerAccount: WorkerAccountInfo(
+                cccdMasked: "********5678",
+                cccdLast4: "5678",
+                accountState: "ACTIVE",
+                mustChangePassword: false,
+                verifiedEpisodeCount: 2
+            )
+        )
+
+        let workerTabs = PortalRouteGuard.tabsForRole(worker)
+        XCTAssertEqual(workerTabs, [.jobs, .workerPayroll, .workerReferrals, .workerProfile])
+        XCTAssertEqual(workerTabs.map(\.label), ["Việc làm", "Ứng lương", "Giới thiệu", "Hồ sơ"])
+        XCTAssertEqual(PortalRouteGuard.defaultLandingTab(worker), .jobs)
+        XCTAssertEqual(PortalRouteGuard.defaultLandingTab(nil), .jobs)
+        XCTAssertEqual(PortalRouteGuard.resolvePostLoginNavigation(actor: worker, pendingDeepLink: nil).tab, .jobs)
+
+        // Attendance, Episodes, and Complaints remain accessible via Menu/Profile/Deep Links
+        XCTAssertTrue(PortalRouteGuard.isTabAccessible(.workerAttendance, for: worker))
+        XCTAssertTrue(PortalRouteGuard.isTabAccessible(.workerEpisodes, for: worker))
+        XCTAssertTrue(PortalRouteGuard.isTabAccessible(.workerComplaints, for: worker))
+        XCTAssertTrue(PortalRouteGuard.isTabAccessible(.workerReferrals, for: worker))
+
+        // History moved inside Profile segmented control
+        XCTAssertEqual(WorkerProfileSection.allCases, [.info, .history])
+        XCTAssertEqual(WorkerProfileSection.allCases.map(\.label), ["Thông tin", "Lịch sử"])
+
+        // Referrals main tab has no back arrow by default
+        let service = WorkerPortalService(httpClient: makeMockClient())
+        let referralsView = WorkerReferralsView(workerService: service, onSessionExpired: {})
+        XCTAssertNil(referralsView.onBack)
+    }
+
+    // 40. UAT Hotfix 2: Month-first default, disjoint summary cards (zero duplication), and "Ngày ứng" copy
+    @MainActor
+    func testUatHotfix2SalaryAdvanceDefaultMonthDisjointSummaryAndCopy() async {
+        // Labels
+        XCTAssertEqual(WorkerSalaryAdvanceContract.effectiveDateLabel, "Ngày ứng")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.disbursedCardTitle, "Đã nhận tiền")
+        XCTAssertEqual(WorkerSalaryAdvanceContract.waitingCardTitle, "Đang chờ nhận")
+
+        // Default month resolution
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveDefaultMonth(
+                availableMonths: ["2026-10", "2026-12", "2026-11"],
+                currentMonthVn: "2026-12"
+            ),
+            "2026-12"
+        )
+        XCTAssertEqual(
+            WorkerSalaryAdvanceContract.resolveDefaultMonth(
+                availableMonths: ["2026-09", "2026-11", "2026-10"],
+                currentMonthVn: "2026-12"
+            ),
+            "2026-11"
+        )
+        XCTAssertNil(
+            WorkerSalaryAdvanceContract.resolveDefaultMonth(
+                availableMonths: [],
+                currentMonthVn: "2026-12"
+            )
+        )
+
+        // Parsing sorts available_months descending (newest first)
+        let unsorted = WorkerSalaryAdvanceContract.parsePage([
+            "ok": true,
+            "available_months": ["2026-10", "2026-12", "2026-11"],
+            "items": []
+        ])
+        XCTAssertEqual(unsorted.availableMonths, ["2026-12", "2026-11", "2026-10"])
+
+        // Single 500k disbursed slip -> ZERO duplicate 500k cards!
+        let singleSlip = WorkerSalaryAdvanceItem(
+            requestId: "r-500k",
+            voucherCode: "UL-500K",
+            workerEntryId: nil,
+            employeeCode: nil,
+            projectId: nil,
+            projectName: nil,
+            requestedAmountVnd: "500000",
+            paymentMethod: "BANK_TRANSFER",
+            requestState: "APPROVED",
+            evidenceReviewState: nil,
+            isDisbursed: true,
+            disbursedAt: "2026-12-26T08:00:00Z",
+            decidedAt: nil,
+            createdAt: nil,
+            effectiveDate: "2026-12-26",
+            evidencePhotos: []
+        )
+        let singleSummary = WorkerSalaryAdvanceContract.computeDisplaySummary(
+            items: [singleSlip],
+            totalItemsInPeriod: 1,
+            serverSummary: WorkerSalaryAdvanceSummary(
+                totalCount: 1,
+                approvedCount: 1,
+                approvedAmountVnd: "500000",
+                disbursedCount: 1,
+                disbursedAmountVnd: "500000",
+                pendingCount: 0,
+                thisMonthAmountVnd: "500000"
+            ),
+            selectedMonth: "2026-12",
+            lifetimeDisbursedAmountVnd: "500000"
+        )
+        XCTAssertEqual(singleSummary.disbursedCount, 1)
+        XCTAssertEqual(singleSummary.disbursedAmountVnd, "500000")
+        XCTAssertEqual(singleSummary.waitingCount, 0)
+        XCTAssertEqual(singleSummary.waitingAmountVnd, "0")
+        XCTAssertFalse(singleSummary.shouldShowLifetimeDisbursedCard)
+        XCTAssertEqual(singleSummary.secondaryRightTitle, "Tổng phiếu")
+        XCTAssertEqual(singleSummary.secondaryRightValue, "1 phiếu")
+
+        // Multi-month filtered view shows "Tổng đã nhận" (lifetime > period)
+        let multiMonthSummary = WorkerSalaryAdvanceContract.computeDisplaySummary(
+            items: [singleSlip],
+            totalItemsInPeriod: 1,
+            serverSummary: .zero,
+            selectedMonth: "2026-12",
+            lifetimeDisbursedAmountVnd: "1500000"
+        )
+        XCTAssertTrue(multiMonthSummary.shouldShowLifetimeDisbursedCard)
+        XCTAssertEqual(multiMonthSummary.secondaryRightTitle, "Tổng đã nhận")
+        XCTAssertEqual(multiMonthSummary.secondaryRightValue, "1.500.000 ₫")
+
+        // Full item list partition: disbursed, waiting (OPEN + APPROVED-not-disbursed), rejected strictly disjoint
+        let approvedWaiting = WorkerSalaryAdvanceItem(
+            requestId: "r-wait-1", voucherCode: "UL-W1", workerEntryId: nil, employeeCode: nil,
+            projectId: nil, projectName: nil, requestedAmountVnd: "300000", paymentMethod: "CASH",
+            requestState: "APPROVED", evidenceReviewState: nil, isDisbursed: false,
+            disbursedAt: nil, decidedAt: nil, createdAt: nil, effectiveDate: "2026-12-27", evidencePhotos: []
+        )
+        let openWaiting = WorkerSalaryAdvanceItem(
+            requestId: "r-wait-2", voucherCode: "UL-W2", workerEntryId: nil, employeeCode: nil,
+            projectId: nil, projectName: nil, requestedAmountVnd: "200000", paymentMethod: "CASH",
+            requestState: "OPEN", evidenceReviewState: nil, isDisbursed: false,
+            disbursedAt: nil, decidedAt: nil, createdAt: nil, effectiveDate: "2026-12-27", evidencePhotos: []
+        )
+        let rejectedSlip = WorkerSalaryAdvanceItem(
+            requestId: "r-rej", voucherCode: "UL-RJ", workerEntryId: nil, employeeCode: nil,
+            projectId: nil, projectName: nil, requestedAmountVnd: "400000", paymentMethod: "CASH",
+            requestState: "REJECTED", evidenceReviewState: nil, isDisbursed: false,
+            disbursedAt: nil, decidedAt: nil, createdAt: nil, effectiveDate: "2026-12-25", evidencePhotos: []
+        )
+        let partitioned = WorkerSalaryAdvanceContract.computeDisplaySummary(
+            items: [singleSlip, approvedWaiting, openWaiting, rejectedSlip],
+            totalItemsInPeriod: 4,
+            serverSummary: .zero,
+            selectedMonth: nil,
+            lifetimeDisbursedAmountVnd: nil
+        )
+        XCTAssertEqual(partitioned.disbursedCount, 1)
+        XCTAssertEqual(partitioned.disbursedAmountVnd, "500000")
+        XCTAssertEqual(partitioned.waitingCount, 2)
+        XCTAssertEqual(partitioned.waitingAmountVnd, "500000")
+        XCTAssertEqual(partitioned.rejectedOrClosedCount, 1)
+        XCTAssertEqual(partitioned.totalSlipCount, 4)
+        XCTAssertEqual(partitioned.secondaryRightSubtitle, "1 không duyệt/khác")
+
+        // Paginated fallback keeps waiting strictly disjoint from disbursed
+        let paginatedFallback = WorkerSalaryAdvanceContract.computeDisplaySummary(
+            items: [singleSlip],
+            totalItemsInPeriod: 4,
+            serverSummary: WorkerSalaryAdvanceSummary(
+                totalCount: 4,
+                approvedCount: 3,
+                approvedAmountVnd: "4500000",
+                disbursedCount: 2,
+                disbursedAmountVnd: "3000000",
+                pendingCount: 1,
+                thisMonthAmountVnd: "3000000"
+            ),
+            selectedMonth: "2026-12",
+            lifetimeDisbursedAmountVnd: "3000000"
+        )
+        XCTAssertEqual(paginatedFallback.disbursedCount, 2)
+        XCTAssertEqual(paginatedFallback.disbursedAmountVnd, "3000000")
+        XCTAssertEqual(paginatedFallback.waitingCount, 2)
+        XCTAssertEqual(paginatedFallback.waitingAmountVnd, "1500000")
+
+        // ViewModel auto-selects latest month when current VN month has no data, and keeps manual "Tất cả"
+        MockURLProtocol.reset()
+        let allJson = #"{"ok":true,"page":1,"page_size":25,"total":2,"available_months":["2026-10","2026-11"],"summary":{"total_count":2,"approved_count":2,"approved_amount_vnd":"1500000","disbursed_count":2,"disbursed_amount_vnd":"1500000","pending_count":0,"this_month_amount_vnd":"0"},"items":[{"request_id":"nov-1","voucher_code":"UL-N1","requested_amount_vnd":"500000","payment_method":"CASH","request_state":"APPROVED","is_disbursed":true},{"request_id":"oct-1","voucher_code":"UL-O1","requested_amount_vnd":"1000000","payment_method":"CASH","request_state":"APPROVED","is_disbursed":true}]}"#
+        let novOnlyJson = #"{"ok":true,"page":1,"page_size":25,"total":1,"available_months":["2026-10","2026-11"],"summary":{"total_count":1,"approved_count":1,"approved_amount_vnd":"500000","disbursed_count":1,"disbursed_amount_vnd":"500000","pending_count":0,"this_month_amount_vnd":"500000"},"items":[{"request_id":"nov-1","voucher_code":"UL-N1","requested_amount_vnd":"500000","payment_method":"CASH","request_state":"APPROVED","is_disbursed":true}]}"#
+        MockURLProtocol.handler = { req in
+            if (req.url?.query ?? "").contains("month=2026-11") {
+                return (200, ["Content-Type": "application/json"], Data(novOnlyJson.utf8))
+            }
+            return (200, ["Content-Type": "application/json"], Data(allJson.utf8))
+        }
+        let vm = WorkerSalaryAdvancesViewModel(
+            workerService: WorkerPortalService(httpClient: makeMockClient()),
+            currentMonthProvider: { "2026-12" }
+        )
+        await vm.loadInitial()
+        XCTAssertEqual(vm.selectedMonth, "2026-11")
+        XCTAssertEqual(vm.availableMonths, ["2026-11", "2026-10"])
+        XCTAssertEqual(vm.displaySummary.disbursedAmountVnd, "500000")
+        XCTAssertEqual(vm.displaySummary.secondaryRightTitle, "Tổng đã nhận")
+        XCTAssertEqual(vm.displaySummary.secondaryRightValue, "1.500.000 ₫")
+
+        await vm.selectMonth(nil)
+        XCTAssertNil(vm.selectedMonth)
+        XCTAssertEqual(vm.displaySummary.disbursedAmountVnd, "1500000")
+        XCTAssertEqual(vm.displaySummary.secondaryRightTitle, "Tổng phiếu")
+        XCTAssertEqual(vm.displaySummary.secondaryRightValue, "2 phiếu")
+    }
+
+    // 41. UAT Hotfix 5: Referral form drops job dropdown (passes nil briefId) & adds worker-friendly note hint
+    func testUatHotfix5ReferralFormSimplificationAndNilBriefPayload() throws {
+        XCTAssertFalse(WorkerReferralFormCopy.showJobDropdown)
+        XCTAssertEqual(WorkerReferralFormCopy.noteLabel, "Ghi chú thêm (không bắt buộc)")
+        XCTAssertEqual(
+            WorkerReferralFormCopy.notePlaceholder,
+            "VD: Công việc muốn làm, khu vực, ca ngày/đêm..."
+        )
+
+        let payload = try WorkerReferralContract.buildCreatePayload(
+            candidateName: "Nguyễn Văn F",
+            candidatePhone: "0912345678",
+            briefId: nil,
+            note: "Khu vực Bắc Ninh, muốn làm ca ngày",
+            idempotencyKey: "ref-hotfix-key-123456"
+        )
+        XCTAssertNil(payload["brief_id"])
+        XCTAssertEqual(payload["candidate_name"] as? String, "Nguyễn Văn F")
+        XCTAssertEqual(payload["candidate_phone"] as? String, "0912345678")
+        XCTAssertEqual(payload["note"] as? String, "Khu vực Bắc Ninh, muốn làm ca ngày")
     }
 }

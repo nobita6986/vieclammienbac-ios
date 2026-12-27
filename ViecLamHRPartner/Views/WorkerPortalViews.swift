@@ -1,8 +1,24 @@
 import SwiftUI
 
+enum WorkerProfileSection: String, CaseIterable, Identifiable {
+    case info
+    case history
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .info: return "Thông tin"
+        case .history: return "Lịch sử"
+        }
+    }
+}
+
 struct WorkerProfileView: View {
     let actor: PortalActor
     let workerService: WorkerPortalService
+    var onOpenEpisodes: () -> Void = {}
+    var onOpenAttendance: () -> Void = {}
     var onOpenSalaryAdvances: () -> Void = {}
     var onOpenReferrals: () -> Void = {}
     var onOpenComplaints: () -> Void = {}
@@ -11,13 +27,95 @@ struct WorkerProfileView: View {
     let onLogout: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
+    @State private var selectedSection: WorkerProfileSection = .info
     @State private var profile: WorkerPortalProfile? = nil
     @State private var loading: Bool = true
     @State private var errorMessage: String? = nil
+    @State private var selectedEntryId: String? = nil
+    @StateObject private var episodesViewModel: WorkerEpisodesViewModel
+
+    init(
+        actor: PortalActor,
+        workerService: WorkerPortalService,
+        onOpenEpisodes: @escaping () -> Void = {},
+        onOpenAttendance: @escaping () -> Void = {},
+        onOpenSalaryAdvances: @escaping () -> Void = {},
+        onOpenReferrals: @escaping () -> Void = {},
+        onOpenComplaints: @escaping () -> Void = {},
+        onOpenChangePassword: @escaping () -> Void,
+        onSessionExpired: @escaping () -> Void,
+        onLogout: @escaping () -> Void
+    ) {
+        self.actor = actor
+        self.workerService = workerService
+        self.onOpenEpisodes = onOpenEpisodes
+        self.onOpenAttendance = onOpenAttendance
+        self.onOpenSalaryAdvances = onOpenSalaryAdvances
+        self.onOpenReferrals = onOpenReferrals
+        self.onOpenComplaints = onOpenComplaints
+        self.onOpenChangePassword = onOpenChangePassword
+        self.onSessionExpired = onSessionExpired
+        self.onLogout = onLogout
+        _episodesViewModel = StateObject(wrappedValue: WorkerEpisodesViewModel(workerService: workerService))
+    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
+                Picker("Mục hồ sơ", selection: $selectedSection) {
+                    ForEach(WorkerProfileSection.allCases) { section in
+                        Text(section.label).tag(section)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("worker_profile_section_picker")
+
+                if selectedSection == .history {
+                    WorkerEpisodesListContent(
+                        viewModel: episodesViewModel,
+                        onSelectEntry: { selectedEntryId = $0 }
+                    )
+                    .task {
+                        if episodesViewModel.episodes.isEmpty && episodesViewModel.errorMessage == nil {
+                            await episodesViewModel.loadInitial()
+                        }
+                    }
+                } else {
+                    profileInfoContent
+                }
+            }
+            .padding(16)
+        }
+        .background(themeStore.palette.background)
+        .refreshable {
+            if selectedSection == .history {
+                await episodesViewModel.loadInitial()
+            } else {
+                await load()
+            }
+        }
+        .task(id: actor.appUserId) {
+            await load()
+        }
+        .onChange(of: episodesViewModel.sessionExpired) { expired in
+            if expired { onSessionExpired() }
+        }
+        .sheet(item: Binding(
+            get: { selectedEntryId.map { EpisodeSheetItem(entryId: $0) } },
+            set: { selectedEntryId = $0?.entryId }
+        )) { item in
+            WorkerEpisodeDetailSheet(
+                entryId: item.entryId,
+                workerService: workerService,
+                onSessionExpired: onSessionExpired
+            )
+            .environmentObject(themeStore)
+        }
+        .accessibilityIdentifier("worker_profile_screen")
+    }
+
+    @ViewBuilder
+    private var profileInfoContent: some View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         HStack(spacing: 8) {
@@ -95,6 +193,64 @@ struct WorkerProfileView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HrpSectionHeading(title: "Tiện ích người lao động")
+
+                    Button {
+                        HapticsManager.lightImpact()
+                        selectedSection = .history
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .foregroundStyle(themeStore.palette.primary)
+                                .frame(width: 34, height: 34)
+                                .background(themeStore.palette.primaryLight, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Lịch sử làm việc")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(SemanticColors.textPrimary)
+                                Text("Xem các đợt làm việc và trạng thái đã xác minh")
+                                    .font(.caption)
+                                    .foregroundStyle(SemanticColors.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SemanticColors.textMuted)
+                        }
+                        .padding(12)
+                        .frame(minHeight: 56)
+                        .hrpMutedTile()
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_profile_episodes_button")
+
+                    Button {
+                        HapticsManager.lightImpact()
+                        onOpenAttendance()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "clock.badge.checkmark.fill")
+                                .foregroundStyle(SemanticColors.infoText)
+                                .frame(width: 34, height: 34)
+                                .background(SemanticColors.infoBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Chấm công")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(SemanticColors.textPrimary)
+                                Text("Chấm công ca làm và xem lịch sử ra vào")
+                                    .font(.caption)
+                                    .foregroundStyle(SemanticColors.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SemanticColors.textMuted)
+                        }
+                        .padding(12)
+                        .frame(minHeight: 56)
+                        .hrpMutedTile()
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_profile_attendance_button")
 
                     Button {
                         HapticsManager.lightImpact()
@@ -254,14 +410,6 @@ struct WorkerProfileView: View {
                 }
                 .buttonStyle(HrpPressableButtonStyle())
                 .accessibilityIdentifier("worker_logout_button")
-            }
-            .padding(16)
-        }
-        .background(themeStore.palette.background)
-        .task(id: actor.appUserId) {
-            await load()
-        }
-        .accessibilityIdentifier("worker_profile_screen")
     }
 
     private func infoRow(_ label: String, value: String) -> some View {
@@ -375,16 +523,109 @@ final class WorkerEpisodesViewModel: ObservableObject {
     }
 }
 
+struct WorkerEpisodesListContent: View {
+    @ObservedObject var viewModel: WorkerEpisodesViewModel
+    let onSelectEntry: (String) -> Void
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HrpSectionHeading(title: "Lịch sử làm việc")
+
+            if viewModel.loading && viewModel.episodes.isEmpty {
+                ProgressView()
+                    .tint(themeStore.palette.primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(24)
+            } else if let errorMessage = viewModel.errorMessage, viewModel.episodes.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(SemanticColors.dangerText)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+            } else if viewModel.episodes.isEmpty {
+                Text("Chưa có lịch sử làm việc được xác nhận.")
+                    .font(.footnote)
+                    .foregroundStyle(SemanticColors.textSecondary)
+                    .padding(16)
+                    .frame(maxWidth: .infinity)
+                    .hrpCardSurface()
+                    .accessibilityIdentifier("worker_episodes_empty")
+            } else {
+                Text("Đang hiển thị \(viewModel.episodes.count) / \(viewModel.total) đợt làm việc")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(SemanticColors.textSecondary)
+                    .accessibilityIdentifier("worker_episodes_count_header")
+
+                ForEach(viewModel.episodes) { ep in
+                    Button {
+                        HapticsManager.lightImpact()
+                        onSelectEntry(ep.entryId)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(ep.projectName)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(themeStore.palette.primary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                HrpStatusBadge(
+                                    text: WorkerFormatters.formatEmploymentStatusVi(ep.employmentStatus),
+                                    containerColor: ep.employmentStatus == "ON" ? SemanticColors.successBg : SemanticColors.surfaceMuted,
+                                    contentColor: ep.employmentStatus == "ON" ? SemanticColors.successText : SemanticColors.textSecondary
+                                )
+                            }
+                            Text("Mã NV: \(ep.employeeCode) · \(ep.laborTypeDisplay)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(SemanticColors.textSecondary)
+                            Text("Ngày vào làm: \(AttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(SemanticColors.textMuted)
+                            if let leaveDate = ep.leaveDate?.nilIfEmpty {
+                                Text("Ngày nghỉ: \(AttendanceDateUtils.formatIsoDateVi(leaveDate))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(SemanticColors.textMuted)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .hrpCardSurface()
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_episode_\(ep.entryId)")
+                }
+
+                if viewModel.canLoadMore {
+                    HrpLoadMoreButton(
+                        title: "Tải thêm đợt làm việc",
+                        isLoading: viewModel.isLoadingMore
+                    ) {
+                        Task { await viewModel.loadMore() }
+                    }
+                    .accessibilityIdentifier("worker_episodes_load_more")
+                }
+            }
+        }
+    }
+}
+
 struct WorkerEpisodesView: View {
     let workerService: WorkerPortalService
+    var onBack: (() -> Void)? = nil
     let onSessionExpired: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
     @StateObject private var viewModel: WorkerEpisodesViewModel
     @State private var selectedEntryId: String? = nil
 
-    init(workerService: WorkerPortalService, onSessionExpired: @escaping () -> Void) {
+    init(
+        workerService: WorkerPortalService,
+        onBack: (() -> Void)? = nil,
+        onSessionExpired: @escaping () -> Void
+    ) {
         self.workerService = workerService
+        self.onBack = onBack
         self.onSessionExpired = onSessionExpired
         _viewModel = StateObject(wrappedValue: WorkerEpisodesViewModel(workerService: workerService))
     }
@@ -392,81 +633,30 @@ struct WorkerEpisodesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HrpSectionHeading(title: "Lịch sử làm việc")
-
-                if viewModel.loading && viewModel.episodes.isEmpty {
-                    ProgressView()
-                        .tint(themeStore.palette.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(24)
-                } else if let errorMessage = viewModel.errorMessage, viewModel.episodes.isEmpty {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(SemanticColors.dangerText)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                } else if viewModel.episodes.isEmpty {
-                    Text("Chưa có lịch sử làm việc được xác nhận.")
-                        .font(.footnote)
-                        .foregroundStyle(SemanticColors.textSecondary)
-                        .padding(16)
-                        .frame(maxWidth: .infinity)
-                        .hrpCardSurface()
-                        .accessibilityIdentifier("worker_episodes_empty")
-                } else {
-                    Text("Đang hiển thị \(viewModel.episodes.count) / \(viewModel.total) đợt làm việc")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(SemanticColors.textSecondary)
-                        .accessibilityIdentifier("worker_episodes_count_header")
-
-                    ForEach(viewModel.episodes) { ep in
-                        Button {
-                            HapticsManager.lightImpact()
-                            selectedEntryId = ep.entryId
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(ep.projectName)
-                                        .font(.subheadline.weight(.bold))
-                                        .foregroundStyle(themeStore.palette.primary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    HrpStatusBadge(
-                                        text: WorkerFormatters.formatEmploymentStatusVi(ep.employmentStatus),
-                                        containerColor: ep.employmentStatus == "ON" ? SemanticColors.successBg : SemanticColors.surfaceMuted,
-                                        contentColor: ep.employmentStatus == "ON" ? SemanticColors.successText : SemanticColors.textSecondary
-                                    )
-                                }
-                                Text("Mã NV: \(ep.employeeCode) · \(ep.laborTypeDisplay)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(SemanticColors.textSecondary)
-                                Text("Ngày vào làm: \(AttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate))")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(SemanticColors.textMuted)
-                                if let leaveDate = ep.leaveDate?.nilIfEmpty {
-                                    Text("Ngày nghỉ: \(AttendanceDateUtils.formatIsoDateVi(leaveDate))")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(SemanticColors.textMuted)
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .hrpCardSurface()
+                if let onBack {
+                    Button {
+                        HapticsManager.lightImpact()
+                        onBack()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.caption.weight(.bold))
+                            Text("Quay lại Hồ sơ")
+                                .font(.caption.weight(.bold))
                         }
-                        .buttonStyle(HrpPressableButtonStyle())
-                        .accessibilityIdentifier("worker_episode_\(ep.entryId)")
+                        .foregroundStyle(themeStore.palette.primary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(themeStore.palette.primaryLight, in: Capsule())
                     }
-
-                    if viewModel.canLoadMore {
-                        HrpLoadMoreButton(
-                            title: "Tải thêm đợt làm việc",
-                            isLoading: viewModel.isLoadingMore
-                        ) {
-                            Task { await viewModel.loadMore() }
-                        }
-                        .accessibilityIdentifier("worker_episodes_load_more")
-                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityIdentifier("worker_episodes_back_button")
                 }
+
+                WorkerEpisodesListContent(
+                    viewModel: viewModel,
+                    onSelectEntry: { selectedEntryId = $0 }
+                )
             }
             .padding(16)
         }

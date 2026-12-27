@@ -1535,7 +1535,94 @@ struct WorkerSalaryAdvancePage: Equatable {
     let items: [WorkerSalaryAdvanceItem]
 }
 
+struct WorkerSalaryAdvanceDisplaySummary: Equatable {
+    let disbursedCount: Int
+    let disbursedAmountVnd: String
+    let waitingCount: Int
+    let waitingAmountVnd: String
+    let rejectedOrClosedCount: Int
+    let totalSlipCount: Int
+    let lifetimeDisbursedAmountVnd: String?
+
+    var shouldShowLifetimeDisbursedCard: Bool {
+        guard let lifetimeStr = lifetimeDisbursedAmountVnd else { return false }
+        let lifetime = PartnerFinanceFormatters.parseMinorDecimal(lifetimeStr) ?? 0
+        let period = PartnerFinanceFormatters.parseMinorDecimal(disbursedAmountVnd) ?? 0
+        return lifetime > period
+    }
+
+    var secondaryRightTitle: String {
+        shouldShowLifetimeDisbursedCard ? "Tổng đã nhận" : "Tổng phiếu"
+    }
+
+    var secondaryRightValue: String {
+        if shouldShowLifetimeDisbursedCard, let lifetimeStr = lifetimeDisbursedAmountVnd {
+            return PartnerFinanceFormatters.formatVndMinor(lifetimeStr)
+        }
+        return "\(totalSlipCount) phiếu"
+    }
+
+    var secondaryRightSubtitle: String {
+        if shouldShowLifetimeDisbursedCard {
+            return "Tất cả các tháng"
+        }
+        if rejectedOrClosedCount > 0 {
+            return "\(rejectedOrClosedCount) không duyệt/khác"
+        }
+        if totalSlipCount == 0 {
+            return "Chưa có phiếu"
+        }
+        return "\(disbursedCount) đã nhận"
+    }
+
+    var waitingDisplayValue: String {
+        if waitingCount == 0 {
+            return "0 phiếu"
+        }
+        let waitingDec = PartnerFinanceFormatters.parseMinorDecimal(waitingAmountVnd) ?? 0
+        if waitingDec > 0 {
+            return PartnerFinanceFormatters.formatVndMinor(waitingAmountVnd)
+        }
+        return "\(waitingCount) phiếu"
+    }
+
+    var waitingDisplaySubtitle: String {
+        if waitingCount == 0 {
+            return "Không có phiếu chờ"
+        }
+        let waitingDec = PartnerFinanceFormatters.parseMinorDecimal(waitingAmountVnd) ?? 0
+        if waitingDec > 0 {
+            return "\(waitingCount) phiếu đang chờ"
+        }
+        return "Chờ duyệt / chờ chi"
+    }
+
+    static let zero = WorkerSalaryAdvanceDisplaySummary(
+        disbursedCount: 0,
+        disbursedAmountVnd: "0",
+        waitingCount: 0,
+        waitingAmountVnd: "0",
+        rejectedOrClosedCount: 0,
+        totalSlipCount: 0,
+        lifetimeDisbursedAmountVnd: nil
+    )
+}
+
 enum WorkerSalaryAdvanceContract {
+    static let effectiveDateLabel = "Ngày ứng"
+    static let disbursedCardTitle = "Đã nhận tiền"
+    static let waitingCardTitle = "Đang chờ nhận"
+    static let lifetimeDisbursedCardTitle = "Tổng đã nhận"
+    static let totalSlipsCardTitle = "Tổng phiếu"
+
+    private static let closedNonDisbursedStates: Set<String> = [
+        "REJECTED",
+        "CANCELLED",
+        "CANCELED",
+        "VOIDED",
+        "HANDLED_EXTERNALLY"
+    ]
+
     private static let monthRegex = try! NSRegularExpression(pattern: "^\\d{4}-(0[1-9]|1[0-2])$")
     private static let safePathIdRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9._-]{1,128}$")
     private static let integerStringRegex = try! NSRegularExpression(pattern: "^[+-]?[0-9]+$")
@@ -1741,6 +1828,93 @@ enum WorkerSalaryAdvanceContract {
         }
     }
 
+    static func resolveDefaultMonth(
+        availableMonths: [String],
+        currentMonthVn: String = PartnerFinanceFormatters.currentYearMonthVn()
+    ) -> String? {
+        let valid = availableMonths.filter { isValidMonth($0) }
+        guard !valid.isEmpty else { return nil }
+        if valid.contains(currentMonthVn) {
+            return currentMonthVn
+        }
+        return valid.max()
+    }
+
+    static func decimalToPlainIntegerString(_ value: Decimal) -> String {
+        var rounded = Decimal()
+        var mutable = value
+        NSDecimalRound(&rounded, &mutable, 0, .plain)
+        let str = NSDecimalNumber(decimal: rounded).stringValue
+        return stripLeadingZeros(str)
+    }
+
+    static func computeDisplaySummary(
+        items: [WorkerSalaryAdvanceItem],
+        totalItemsInPeriod: Int,
+        serverSummary: WorkerSalaryAdvanceSummary,
+        selectedMonth: String?,
+        lifetimeDisbursedAmountVnd: String?
+    ) -> WorkerSalaryAdvanceDisplaySummary {
+        let normalizedLifetime: String? = (selectedMonth != nil) ? lifetimeDisbursedAmountVnd : nil
+
+        let allItemsLoaded = (!items.isEmpty && items.count >= totalItemsInPeriod)
+            || (items.isEmpty && totalItemsInPeriod == 0)
+
+        if allItemsLoaded {
+            var disbursedCount = 0
+            var disbursedAmount = Decimal(0)
+            var waitingCount = 0
+            var waitingAmount = Decimal(0)
+            var rejectedOrClosedCount = 0
+
+            for item in items {
+                let amount = PartnerFinanceFormatters.parseMinorDecimal(item.requestedAmountVnd) ?? 0
+                if item.isDisbursed {
+                    disbursedCount += 1
+                    disbursedAmount += amount
+                } else {
+                    let state = item.requestState.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                    if closedNonDisbursedStates.contains(state) {
+                        rejectedOrClosedCount += 1
+                    } else {
+                        waitingCount += 1
+                        waitingAmount += amount
+                    }
+                }
+            }
+
+            return WorkerSalaryAdvanceDisplaySummary(
+                disbursedCount: disbursedCount,
+                disbursedAmountVnd: decimalToPlainIntegerString(disbursedAmount),
+                waitingCount: waitingCount,
+                waitingAmountVnd: decimalToPlainIntegerString(waitingAmount),
+                rejectedOrClosedCount: rejectedOrClosedCount,
+                totalSlipCount: items.count,
+                lifetimeDisbursedAmountVnd: normalizedLifetime
+            )
+        }
+
+        // Paginated fallback: keep waiting strictly disjoint from disbursed
+        let disbursedCount = max(0, serverSummary.disbursedCount)
+        let disbursedDec = PartnerFinanceFormatters.parseMinorDecimal(serverSummary.disbursedAmountVnd) ?? 0
+        let approvedNotDisbursedCount = max(0, serverSummary.approvedCount - disbursedCount)
+        let approvedDec = PartnerFinanceFormatters.parseMinorDecimal(serverSummary.approvedAmountVnd) ?? 0
+        let approvedNotDisbursedAmount = max(Decimal(0), approvedDec - disbursedDec)
+        let waitingCount = max(0, serverSummary.pendingCount) + approvedNotDisbursedCount
+        let totalSlipCount = max(serverSummary.totalCount, totalItemsInPeriod)
+        let rejectedOrClosedCount = max(0, totalSlipCount - disbursedCount - waitingCount)
+
+        return WorkerSalaryAdvanceDisplaySummary(
+            disbursedCount: disbursedCount,
+            disbursedAmountVnd: decimalToPlainIntegerString(disbursedDec),
+            waitingCount: waitingCount,
+            waitingAmountVnd: decimalToPlainIntegerString(approvedNotDisbursedAmount),
+            rejectedOrClosedCount: rejectedOrClosedCount,
+            totalSlipCount: totalSlipCount,
+            lifetimeDisbursedAmountVnd: normalizedLifetime
+        )
+    }
+
     static func parsePage(_ json: [String: Any]) -> WorkerSalaryAdvancePage {
         let summaryObj = json["summary"] as? [String: Any]
         let summary = WorkerSalaryAdvanceSummary(
@@ -1762,7 +1936,7 @@ enum WorkerSalaryAdvanceContract {
                 return nil
             }
             return s
-        }
+        }.sorted(by: >)
 
         let rawItems = (json["items"] as? [[String: Any]]) ?? []
         let items = rawItems.map { parseItem($0) }

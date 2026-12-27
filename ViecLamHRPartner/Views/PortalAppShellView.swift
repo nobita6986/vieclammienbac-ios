@@ -124,7 +124,11 @@ struct PortalAppShellView: View {
         let effectiveTab = PortalRouteGuard.isTabAccessible(activeTab, for: currentActor)
             ? activeTab
             : PortalRouteGuard.defaultLandingTab(currentActor)
-        let highlightedBottomTab: PortalAppTab = (effectiveTab == .workerComplaints || effectiveTab == .workerReferrals)
+        let highlightedBottomTab: PortalAppTab = (
+            effectiveTab == .workerComplaints
+            || effectiveTab == .workerEpisodes
+            || effectiveTab == .workerAttendance
+        )
             ? .workerProfile
             : effectiveTab
 
@@ -276,6 +280,7 @@ struct PortalAppShellView: View {
         case .workerEpisodes:
             WorkerEpisodesView(
                 workerService: workerService,
+                onBack: { activeTab = .workerProfile },
                 onSessionExpired: { handleSessionExpired() }
             )
         case .workerPayroll:
@@ -288,6 +293,14 @@ struct PortalAppShellView: View {
                 WorkerProfileView(
                     actor: actor,
                     workerService: workerService,
+                    onOpenEpisodes: {
+                        toastState = nil
+                        activeTab = .workerEpisodes
+                    },
+                    onOpenAttendance: {
+                        toastState = nil
+                        activeTab = .workerAttendance
+                    },
                     onOpenSalaryAdvances: {
                         toastState = nil
                         activeTab = .workerPayroll
@@ -323,7 +336,7 @@ struct PortalAppShellView: View {
                         workerReferralCode = code
                         workerShareBaseUrl = baseUrl
                     },
-                    onBack: { activeTab = .workerProfile },
+                    onBack: nil,
                     onSessionExpired: { handleSessionExpired() }
                 )
             }
