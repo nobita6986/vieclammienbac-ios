@@ -20,15 +20,33 @@ enum LocationCaptureIssue: Error, Equatable {
     case unavailable
 }
 
-protocol AttendanceLocationProvider {
+protocol AttendanceLocationProvider: AnyObject {
+    var onAuthorizationChanged: (() -> Void)? { get set }
     func isLocationEnabled() -> Bool
+    func isLocationEnabledAsync() async -> Bool
     func authorizationStatus() -> CLAuthorizationStatus
     func isFullAccuracyAuthorized() -> Bool
     func requestWhenInUseAuthorization()
     func captureFreshFix(maxGpsAgeSeconds: Int, maxAccuracyMeters: Int) async -> Result<CapturedGpsFix, LocationCaptureIssue>
 }
 
+protocol AttendanceCameraPermissionProvider {
+    func authorizationStatus() -> AVAuthorizationStatus
+    func requestAccess() async -> Bool
+}
+
+final class SystemAttendanceCameraPermissionProvider: AttendanceCameraPermissionProvider {
+    func authorizationStatus() -> AVAuthorizationStatus {
+        AVCaptureDevice.authorizationStatus(for: .video)
+    }
+
+    func requestAccess() async -> Bool {
+        await AVCaptureDevice.requestAccess(for: .video)
+    }
+}
+
 final class CoreLocationAttendanceProvider: NSObject, AttendanceLocationProvider, CLLocationManagerDelegate {
+    var onAuthorizationChanged: (() -> Void)?
     private let manager = CLLocationManager()
     private var continuation: CheckedContinuation<Result<CapturedGpsFix, LocationCaptureIssue>, Never>?
     private var timeoutTask: Task<Void, Never>?
@@ -45,6 +63,12 @@ final class CoreLocationAttendanceProvider: NSObject, AttendanceLocationProvider
 
     func isLocationEnabled() -> Bool {
         CLLocationManager.locationServicesEnabled()
+    }
+
+    func isLocationEnabledAsync() async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            CLLocationManager.locationServicesEnabled()
+        }.value
     }
 
     func authorizationStatus() -> CLAuthorizationStatus {
@@ -64,9 +88,22 @@ final class CoreLocationAttendanceProvider: NSObject, AttendanceLocationProvider
         }
     }
 
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onAuthorizationChanged?()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onAuthorizationChanged?()
+        }
+    }
+
     @MainActor
     func captureFreshFix(maxGpsAgeSeconds: Int, maxAccuracyMeters: Int) async -> Result<CapturedGpsFix, LocationCaptureIssue> {
-        guard CLLocationManager.locationServicesEnabled() else {
+        let servicesEnabled = await isLocationEnabledAsync()
+        guard servicesEnabled else {
             return .failure(.servicesDisabled)
         }
         let status = manager.authorizationStatus

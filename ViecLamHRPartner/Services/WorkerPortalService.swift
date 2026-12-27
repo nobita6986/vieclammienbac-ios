@@ -394,6 +394,33 @@ final class WorkerPortalService {
         return try WorkerReferralContract.parseReferralCreateEnvelope(json)
     }
 
+    // MARK: - Worker Salary Advances
+
+    func fetchSalaryAdvances(
+        month: String? = nil,
+        page: Int = 1,
+        pageSize: Int = 25
+    ) async throws -> WorkerSalaryAdvancePage {
+        let path = try WorkerSalaryAdvanceContract.buildSalaryAdvancesPath(
+            month: month,
+            page: page,
+            pageSize: pageSize
+        )
+        let json = try await httpClient.getJson(path, step: "worker_salary_advances")
+        return WorkerSalaryAdvanceContract.parsePage(json)
+    }
+
+    func fetchSalaryAdvanceEvidencePhoto(
+        requestId: String,
+        version: Int
+    ) async throws -> Data {
+        let path = try WorkerSalaryAdvanceContract.buildEvidencePreviewPath(
+            requestId: requestId,
+            version: version
+        )
+        return try await httpClient.getBytes(path, step: "worker_salary_advance_evidence")
+    }
+
     private func sanitizePathId(_ raw: String, errorCode: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let valid = !trimmed.isEmpty

@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+enum WorkerReferralFormCopy {
+    static let showJobDropdown = false
+    static let noteLabel = "Ghi chú thêm (không bắt buộc)"
+    static let notePlaceholder = "VD: Công việc muốn làm, khu vực, ca ngày/đêm..."
+}
+
 struct WorkerReferralsView: View {
     let workerService: WorkerPortalService
     var onReferralCodeLoaded: ((String, String) -> Void)? = nil
@@ -13,7 +19,6 @@ struct WorkerReferralsView: View {
     @State private var shareBaseUrl: String = PortalEnvironment.defaultBaseUrl
     @State private var counts: WorkerReferralCounts = .zero
     @State private var items: [WorkerReferralItem] = []
-    @State private var activeJobs: [WorkerReferralActiveJob] = []
     @State private var total: Int = 0
     @State private var loading: Bool = true
     @State private var loadingMore: Bool = false
@@ -23,7 +28,6 @@ struct WorkerReferralsView: View {
 
     @State private var candidateName: String = ""
     @State private var candidatePhone: String = ""
-    @State private var selectedBriefId: String = ""
     @State private var note: String = ""
     @State private var submitting: Bool = false
     @State private var formError: String? = nil
@@ -212,37 +216,11 @@ struct WorkerReferralsView: View {
                     .accessibilityIdentifier("referral_candidate_phone_input")
             }
 
-            if !activeJobs.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Việc làm (không bắt buộc)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(SemanticColors.textPrimary)
-                    Picker("Việc làm", selection: $selectedBriefId) {
-                        Text("Để công ty tư vấn việc phù hợp").tag("")
-                        ForEach(activeJobs) { job in
-                            Text("\(job.jobTitle) · \(job.projectName)")
-                                .tag(job.briefId)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .tint(themeStore.palette.primary)
-                    .disabled(submitting)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 48)
-                    .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(SemanticColors.borderSubtle, lineWidth: 0.9)
-                    )
-                }
-            }
-
             VStack(alignment: .leading, spacing: 5) {
-                Text("Ghi chú (không bắt buộc)")
+                Text(WorkerReferralFormCopy.noteLabel)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SemanticColors.textPrimary)
-                TextField("Ví dụ: Đi làm được ngay, muốn làm ca ngày", text: $note, axis: .vertical)
+                TextField(WorkerReferralFormCopy.notePlaceholder, text: $note, axis: .vertical)
                     .lineLimit(2...4)
                     .disabled(submitting)
                     .font(.subheadline)
@@ -409,9 +387,6 @@ struct WorkerReferralsView: View {
             shareBaseUrl = page.shareBaseUrl
             counts = page.counts
             total = page.total
-            if !page.activeJobs.isEmpty || reset {
-                activeJobs = page.activeJobs
-            }
             if reset {
                 items = page.items
             } else {
@@ -435,7 +410,7 @@ struct WorkerReferralsView: View {
     }
 
     private func formFingerprint() -> String {
-        "\(candidateName.trimmingCharacters(in: .whitespacesAndNewlines))|\(candidatePhone.trimmingCharacters(in: .whitespacesAndNewlines))|\(selectedBriefId)|\(note.trimmingCharacters(in: .whitespacesAndNewlines))"
+        "\(candidateName.trimmingCharacters(in: .whitespacesAndNewlines))|\(candidatePhone.trimmingCharacters(in: .whitespacesAndNewlines))|\(note.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 
     @MainActor
@@ -458,13 +433,12 @@ struct WorkerReferralsView: View {
                 let res = try await workerService.createReferral(
                     candidateName: candidateName,
                     candidatePhone: candidatePhone,
-                    briefId: selectedBriefId.nilIfEmpty,
+                    briefId: nil,
                     note: note.nilIfEmpty,
                     idempotencyKey: reqKey
                 )
                 candidateName = ""
                 candidatePhone = ""
-                selectedBriefId = ""
                 note = ""
                 lastAttemptFingerprint = nil
                 idempotencyKey = PublicJobsContract.newIdempotencyKey()

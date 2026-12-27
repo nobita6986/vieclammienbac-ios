@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreLocation
 import Foundation
 import UIKit
@@ -45,9 +46,15 @@ final class WorkerAttendanceViewModel: ObservableObject {
     @Published var prefetchedGpsError: String? = nil
     @Published var prefetchedNeedsAppSettings: Bool = false
 
+    @Published var locationServicesEnabled: Bool = true
+    @Published var locationAuthStatus: CLAuthorizationStatus = .notDetermined
+    @Published var locationFullAccuracy: Bool = true
+    @Published var cameraAuthStatus: AVAuthorizationStatus = .notDetermined
+
     @Published var showCameraSheet: Bool = false
     @Published var previewPhotoEventId: String? = nil
     @Published var previewPhotoData: Data? = nil
+    @Published var previewPhotoImage: UIImage? = nil
     @Published var previewPhotoLoading: Bool = false
     @Published var previewPhotoError: String? = nil
     @Published var previewPhotoExpired: Bool = false
@@ -56,9 +63,14 @@ final class WorkerAttendanceViewModel: ObservableObject {
     private var pendingPunchTypeForCapture: String = "CHECK_IN"
     private var pendingEntryIdForCapture: String? = nil
     private var pendingPairedCheckinIdForCapture: String? = nil
+    private var hasProactivelyRequestedLocation: Bool = false
+    private var hasProactivelyRequestedCamera: Bool = false
+    private var awaitingLocationPromptForCamera: Bool = false
+    private var isRequestingPermissions: Bool = false
 
     private let workerService: WorkerPortalService
     private let locationProvider: AttendanceLocationProvider
+    private let cameraPermissionProvider: AttendanceCameraPermissionProvider
     private let onSessionExpired: () -> Void
     private let nowProvider: () -> Date
     private let uuidProvider: () -> String
@@ -74,16 +86,112 @@ final class WorkerAttendanceViewModel: ObservableObject {
     init(
         workerService: WorkerPortalService,
         locationProvider: AttendanceLocationProvider = CoreLocationAttendanceProvider(),
+        cameraPermissionProvider: AttendanceCameraPermissionProvider = SystemAttendanceCameraPermissionProvider(),
         onSessionExpired: @escaping () -> Void = {},
         nowProvider: @escaping () -> Date = { Date() },
         uuidProvider: @escaping () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.workerService = workerService
         self.locationProvider = locationProvider
+        self.cameraPermissionProvider = cameraPermissionProvider
         self.onSessionExpired = onSessionExpired
         self.nowProvider = nowProvider
         self.uuidProvider = uuidProvider
         self.selectedHistoryMonth = String(AttendanceDateUtils.todayIsoVietnam(now: nowProvider()).prefix(7))
+        self.locationAuthStatus = locationProvider.authorizationStatus()
+        self.locationFullAccuracy = locationProvider.isFullAccuracyAuthorized()
+        self.cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+
+        self.locationProvider.onAuthorizationChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.handleLocationAuthorizationChanged()
+            }
+        }
+    }
+
+    var isLocationAuthorized: Bool {
+        locationAuthStatus == .authorizedWhenInUse || locationAuthStatus == .authorizedAlways
+    }
+
+    var cameraPermissionRequired: Bool {
+        attContext?.photoRequired ?? true
+    }
+
+    var locationPermissionNeedsSettings: Bool {
+        !locationServicesEnabled
+            || locationAuthStatus == .denied
+            || locationAuthStatus == .restricted
+            || (isLocationAuthorized && !locationFullAccuracy)
+    }
+
+    var cameraPermissionNeedsSettings: Bool {
+        cameraPermissionRequired && (cameraAuthStatus == .denied || cameraAuthStatus == .restricted)
+    }
+
+    var settingsUrlString: String {
+        UIApplication.openSettingsURLString
+    }
+
+    var permissionRecoveryTitle: String? {
+        if !locationServicesEnabled {
+            return "Vị trí trên điện thoại đang tắt"
+        }
+        let locDenied = locationAuthStatus == .denied || locationAuthStatus == .restricted
+        if locDenied && cameraPermissionNeedsSettings {
+            return "Chưa cấp quyền Vị trí GPS và Camera"
+        }
+        if locDenied {
+            return "Chưa cấp quyền Vị trí GPS"
+        }
+        if isLocationAuthorized && !locationFullAccuracy {
+            return "Cần bật Vị trí chính xác"
+        }
+        if cameraPermissionNeedsSettings {
+            return "Chưa cấp quyền Camera"
+        }
+        if locationAuthStatus == .notDetermined {
+            return "Cần quyền Vị trí GPS"
+        }
+        if cameraPermissionRequired && cameraAuthStatus == .notDetermined {
+            return "Cần quyền Camera"
+        }
+        return nil
+    }
+
+    var permissionRecoveryMessage: String? {
+        if !locationServicesEnabled {
+            return "Bật Dịch vụ định vị (GPS) trên iPhone rồi quay lại để chấm công đúng địa điểm."
+        }
+        let locDenied = locationAuthStatus == .denied || locationAuthStatus == .restricted
+        if locDenied && cameraPermissionNeedsSettings {
+            return "Mở Cài đặt để cho phép dùng Vị trí chính xác và Camera khi chấm công."
+        }
+        if locDenied {
+            return "Mở Cài đặt để cho phép ứng dụng dùng Vị trí chính xác khi chấm công."
+        }
+        if isLocationAuthorized && !locationFullAccuracy {
+            return "Mở Cài đặt > Vị trí và bật \"Vị trí chính xác\" để chấm công đúng bán kính."
+        }
+        if cameraPermissionNeedsSettings {
+            return "Mở Cài đặt để cho phép ứng dụng dùng Camera chụp ảnh xác thực chấm công."
+        }
+        if locationAuthStatus == .notDetermined {
+            return "Cho phép ứng dụng dùng vị trí GPS chính xác để xác thực địa điểm chấm công."
+        }
+        if cameraPermissionRequired && cameraAuthStatus == .notDetermined {
+            return "Cho phép ứng dụng dùng Camera để chụp ảnh xác thực khi chấm công."
+        }
+        return nil
+    }
+
+    var showPermissionSettingsButton: Bool {
+        locationPermissionNeedsSettings || cameraPermissionNeedsSettings
+    }
+
+    var showPermissionGrantButton: Bool {
+        if showPermissionSettingsButton { return false }
+        return (locationServicesEnabled && locationAuthStatus == .notDetermined)
+            || (cameraPermissionRequired && cameraAuthStatus == .notDetermined)
     }
 
     var canPunchOut: Bool {
@@ -218,6 +326,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
             if historyViewMode == .month, historyError == nil {
                 await ensureMonthLoaded(selectedHistoryMonth)
             }
+            await refreshPermissionSnapshotsAndRequestIfNeeded(proactive: prefetchGps)
             if prefetchGps {
                 await refreshPrefetchedGps()
             }
@@ -237,18 +346,110 @@ final class WorkerAttendanceViewModel: ObservableObject {
         }
     }
 
+    func refreshPermissionSnapshotsAndRequestIfNeeded(proactive: Bool) async {
+        locationServicesEnabled = await locationProvider.isLocationEnabledAsync()
+        locationAuthStatus = locationProvider.authorizationStatus()
+        locationFullAccuracy = locationProvider.isFullAccuracyAuthorized()
+        cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+
+        guard proactive, !isRequestingPermissions else { return }
+
+        if locationServicesEnabled && locationAuthStatus == .notDetermined && !hasProactivelyRequestedLocation {
+            hasProactivelyRequestedLocation = true
+            awaitingLocationPromptForCamera = cameraPermissionRequired
+            locationProvider.requestWhenInUseAuthorization()
+            return
+        }
+
+        if cameraPermissionRequired && cameraAuthStatus == .notDetermined && !hasProactivelyRequestedCamera {
+            hasProactivelyRequestedCamera = true
+            isRequestingPermissions = true
+            let _ = await cameraPermissionProvider.requestAccess()
+            cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+            isRequestingPermissions = false
+        }
+    }
+
+    func requestMissingPermissionsFromUser() async {
+        locationServicesEnabled = await locationProvider.isLocationEnabledAsync()
+        locationAuthStatus = locationProvider.authorizationStatus()
+        locationFullAccuracy = locationProvider.isFullAccuracyAuthorized()
+        cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+
+        if locationServicesEnabled && locationAuthStatus == .notDetermined {
+            hasProactivelyRequestedLocation = true
+            awaitingLocationPromptForCamera = cameraPermissionRequired
+            locationProvider.requestWhenInUseAuthorization()
+            return
+        }
+
+        if cameraPermissionRequired && cameraAuthStatus == .notDetermined {
+            hasProactivelyRequestedCamera = true
+            isRequestingPermissions = true
+            let _ = await cameraPermissionProvider.requestAccess()
+            cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+            isRequestingPermissions = false
+        }
+    }
+
+    func handleLocationAuthorizationChanged() async {
+        locationServicesEnabled = await locationProvider.isLocationEnabledAsync()
+        locationAuthStatus = locationProvider.authorizationStatus()
+        locationFullAccuracy = locationProvider.isFullAccuracyAuthorized()
+        cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+
+        guard locationAuthStatus != .notDetermined else { return }
+
+        if awaitingLocationPromptForCamera {
+            awaitingLocationPromptForCamera = false
+            if cameraPermissionRequired && cameraAuthStatus == .notDetermined && !hasProactivelyRequestedCamera {
+                hasProactivelyRequestedCamera = true
+                isRequestingPermissions = true
+                let _ = await cameraPermissionProvider.requestAccess()
+                cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+                isRequestingPermissions = false
+            }
+        }
+
+        if locationServicesEnabled && isLocationAuthorized && locationFullAccuracy {
+            prefetchedNeedsAppSettings = false
+            if attContext != nil && !prefetchedGpsLoading {
+                await refreshPrefetchedGps()
+            }
+        }
+    }
+
+    func refreshOnForeground() async {
+        await refreshPermissionSnapshotsAndRequestIfNeeded(proactive: false)
+        if locationServicesEnabled && isLocationAuthorized && locationFullAccuracy && !cameraPermissionNeedsSettings {
+            showOpenAppSettingsButton = false
+            prefetchedNeedsAppSettings = false
+        }
+        if !loadingContext && (contextError != nil || historyError != nil) {
+            await loadAll()
+            return
+        }
+        if locationServicesEnabled && isLocationAuthorized && locationFullAccuracy && attContext != nil && !prefetchedGpsLoading {
+            await refreshPrefetchedGps()
+        }
+    }
+
     func refreshPrefetchedGps() async {
         guard let ctx = attContext else { return }
         prefetchedNeedsAppSettings = false
+        let servicesEnabled = await locationProvider.isLocationEnabledAsync()
+        locationServicesEnabled = servicesEnabled
+        locationAuthStatus = locationProvider.authorizationStatus()
+        locationFullAccuracy = locationProvider.isFullAccuracyAuthorized()
 
-        guard locationProvider.isLocationEnabled() else {
+        guard servicesEnabled else {
             prefetchedGps = nil
             prefetchedGpsError = "Bật vị trí trên điện thoại rồi thử lại."
             prefetchedNeedsAppSettings = true
             return
         }
 
-        let auth = locationProvider.authorizationStatus()
+        let auth = locationAuthStatus
         if auth == .notDetermined {
             prefetchedGps = nil
             prefetchedGpsError = "Cho phép dùng vị trí chính xác để chấm công."
@@ -260,7 +461,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
             prefetchedNeedsAppSettings = true
             return
         }
-        if !locationProvider.isFullAccuracyAuthorized() {
+        if !locationFullAccuracy {
             prefetchedGps = nil
             prefetchedGpsError = "Cho phép dùng vị trí chính xác để chấm công."
             prefetchedNeedsAppSettings = true
@@ -334,7 +535,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
         punchError = nil
         punchResult = nil
 
-        guard locationProvider.isLocationEnabled() else {
+        guard locationServicesEnabled else {
             showOpenAppSettingsButton = true
             punchError = "Bật vị trí trên điện thoại rồi thử lại."
             HapticsManager.warning()
@@ -375,7 +576,32 @@ final class WorkerAttendanceViewModel: ObservableObject {
                 )
             }
         } else {
-            showCameraSheet = true
+            let camStatus = cameraPermissionProvider.authorizationStatus()
+            cameraAuthStatus = camStatus
+            switch camStatus {
+            case .authorized:
+                showCameraSheet = true
+            case .notDetermined:
+                activePunchTask = Task {
+                    let granted = await cameraPermissionProvider.requestAccess()
+                    cameraAuthStatus = cameraPermissionProvider.authorizationStatus()
+                    if granted {
+                        showCameraSheet = true
+                    } else {
+                        showOpenAppSettingsButton = true
+                        punchError = "Cho phép dùng Camera trong Cài đặt ứng dụng để chụp ảnh chấm công."
+                        HapticsManager.warning()
+                    }
+                }
+            case .denied, .restricted:
+                showOpenAppSettingsButton = true
+                punchError = "Cho phép dùng Camera trong Cài đặt ứng dụng để chụp ảnh chấm công."
+                HapticsManager.warning()
+            @unknown default:
+                showOpenAppSettingsButton = true
+                punchError = "Không thể mở Camera. Vui lòng kiểm tra Cài đặt ứng dụng."
+                HapticsManager.warning()
+            }
         }
     }
 
@@ -520,15 +746,28 @@ final class WorkerAttendanceViewModel: ObservableObject {
     func loadPhotoPreview(eventId: String) async {
         previewPhotoEventId = eventId
         previewPhotoData = nil
+        previewPhotoImage = nil
         previewPhotoError = nil
         previewPhotoExpired = false
         previewPhotoLoading = true
-        defer { previewPhotoLoading = false }
+        defer {
+            if previewPhotoEventId == eventId {
+                previewPhotoLoading = false
+            }
+        }
         do {
-            previewPhotoData = try await workerService.fetchAttendancePhoto(eventId: eventId)
+            let bytes = try await workerService.fetchAttendancePhoto(eventId: eventId)
+            guard previewPhotoEventId == eventId, !Task.isCancelled else { return }
+            previewPhotoData = bytes
+            let decoded = await Task.detached(priority: .utility) {
+                UIImage(data: bytes)
+            }.value
+            guard previewPhotoEventId == eventId, !Task.isCancelled else { return }
+            previewPhotoImage = decoded
         } catch is CancellationError {
             return
         } catch let err as PortalApiError {
+            guard previewPhotoEventId == eventId else { return }
             if err.isSessionExpired {
                 previewPhotoEventId = nil
                 onSessionExpired()
@@ -541,6 +780,7 @@ final class WorkerAttendanceViewModel: ObservableObject {
                 previewPhotoError = err.message
             }
         } catch {
+            guard previewPhotoEventId == eventId else { return }
             previewPhotoError = "Không tải được ảnh chấm công."
         }
     }

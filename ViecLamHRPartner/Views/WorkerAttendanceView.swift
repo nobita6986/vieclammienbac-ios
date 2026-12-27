@@ -169,10 +169,8 @@ struct WorkerAttendanceView: View {
             await viewModel.loadAll()
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active,
-               !viewModel.loadingContext,
-               (viewModel.contextError != nil || viewModel.historyError != nil) {
-                Task { await viewModel.loadAll() }
+            if phase == .active {
+                Task { await viewModel.refreshOnForeground() }
             }
         }
         .sheet(isPresented: $viewModel.showCameraSheet) {
@@ -204,16 +202,24 @@ struct WorkerAttendanceView: View {
             )
             .environmentObject(themeStore)
         }
-        .sheet(item: Binding(
+        .fullScreenCover(item: Binding(
             get: { viewModel.previewPhotoEventId.map { PhotoPreviewItem(eventId: $0) } },
             set: { if $0 == nil { viewModel.previewPhotoEventId = nil } }
-        )) { _ in
-            AttendancePhotoPreviewSheet(
+        )) { item in
+            VlmbZoomableImageLightboxView(
+                title: "Ảnh xác thực chấm công",
+                image: viewModel.previewPhotoImage,
                 loading: viewModel.previewPhotoLoading,
-                expired: viewModel.previewPhotoExpired,
-                errorMessage: viewModel.previewPhotoError,
-                imageData: viewModel.previewPhotoData,
-                onClose: { viewModel.previewPhotoEventId = nil }
+                errorMessage: viewModel.previewPhotoExpired
+                    ? (viewModel.previewPhotoError ?? WorkerPortalService.expiredPhotoNotice)
+                    : viewModel.previewPhotoError,
+                isWarningState: viewModel.previewPhotoExpired,
+                onRetry: viewModel.previewPhotoExpired ? nil : {
+                    viewModel.openPhotoPreview(eventId: item.eventId)
+                },
+                onClose: { viewModel.previewPhotoEventId = nil },
+                containerAccessibilityId: "attendance_photo_dialog",
+                messageAccessibilityId: "attendance_photo_dialog_message"
             )
             .environmentObject(themeStore)
         }
@@ -317,6 +323,11 @@ struct WorkerAttendanceView: View {
                 .padding(.vertical, 6)
 
                 compactGpsIndicator
+
+                if let permTitle = viewModel.permissionRecoveryTitle,
+                   let permMessage = viewModel.permissionRecoveryMessage {
+                    permissionRecoveryCard(title: permTitle, message: permMessage)
+                }
 
                 if let punchError = viewModel.punchError {
                     punchErrorCard(punchError)
@@ -468,7 +479,7 @@ struct WorkerAttendanceView: View {
                 .accessibilityIdentifier("attendance_refresh_gps_button")
             }
             .accessibilityIdentifier("attendance_gps_ready_badge")
-        } else if let gpsErr = viewModel.prefetchedGpsError {
+        } else if let gpsErr = viewModel.prefetchedGpsError, viewModel.permissionRecoveryTitle == nil {
             HStack(spacing: 8) {
                 Text(gpsErr)
                     .font(.caption2)
@@ -501,6 +512,77 @@ struct WorkerAttendanceView: View {
             )
             .accessibilityIdentifier("attendance_gps_warning_badge")
         }
+    }
+
+    private func permissionRecoveryCard(title: String, message: String) -> some View {
+        let iconName = !viewModel.locationServicesEnabled || viewModel.locationAuthStatus == .denied || viewModel.locationAuthStatus == .restricted
+            ? "location.slash.fill"
+            : (viewModel.cameraPermissionNeedsSettings ? "camera.fill" : "exclamationmark.shield.fill")
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: iconName)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(SemanticColors.warningText)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(SemanticColors.warningText)
+                    Text(message)
+                        .font(.caption2)
+                        .foregroundStyle(SemanticColors.textPrimary)
+                }
+                Spacer(minLength: 4)
+            }
+
+            HStack(spacing: 8) {
+                if viewModel.showPermissionGrantButton {
+                    Button {
+                        HapticsManager.lightImpact()
+                        Task { await viewModel.requestMissingPermissionsFromUser() }
+                    } label: {
+                        Text("Cấp quyền ngay")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(themeStore.palette.primary, in: Capsule())
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .disabled(viewModel.punching)
+                    .accessibilityIdentifier("attendance_grant_permissions_button")
+                }
+
+                if viewModel.showPermissionSettingsButton {
+                    Button {
+                        HapticsManager.lightImpact()
+                        if let url = URL(string: viewModel.settingsUrlString) {
+                            openURL(url)
+                        }
+                    } label: {
+                        Text("Mở Cài đặt")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(themeStore.palette.primary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(SemanticColors.surface, in: Capsule())
+                            .overlay(Capsule().stroke(themeStore.palette.primary.opacity(0.45), lineWidth: 0.9))
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .disabled(viewModel.punching)
+                    .accessibilityIdentifier("attendance_permission_open_settings_button")
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SemanticColors.warningBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                .stroke(SemanticColors.warningBorder, lineWidth: 0.9)
+        )
+        .accessibilityIdentifier("attendance_permission_recovery_card")
     }
 
     private func punchErrorCard(_ message: String) -> some View {
@@ -1297,64 +1379,4 @@ private struct AttendanceDatePickerSheet: View {
 private struct PhotoPreviewItem: Identifiable {
     let eventId: String
     var id: String { eventId }
-}
-
-private struct AttendancePhotoPreviewSheet: View {
-    let loading: Bool
-    let expired: Bool
-    let errorMessage: String?
-    let imageData: Data?
-    let onClose: () -> Void
-
-    @EnvironmentObject private var themeStore: ThemeStore
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                if loading {
-                    ProgressView().tint(themeStore.palette.primary)
-                    Text("Đang tải ảnh chấm công…")
-                        .font(.footnote)
-                        .foregroundStyle(SemanticColors.textSecondary)
-                } else if expired || errorMessage != nil {
-                    Text(errorMessage ?? WorkerPortalService.expiredPhotoNotice)
-                        .font(.subheadline)
-                        .foregroundStyle(expired ? SemanticColors.warningText : SemanticColors.dangerText)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            expired ? SemanticColors.warningBg : SemanticColors.dangerBg,
-                            in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                                .stroke(expired ? SemanticColors.warningBorder : SemanticColors.dangerBorder, lineWidth: 0.8)
-                        )
-                        .accessibilityIdentifier("attendance_photo_dialog_message")
-                } else if let imageData, let uiImg = UIImage(data: imageData) {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 380)
-                        .clipShape(RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                } else {
-                    Text("Không hiển thị được ảnh.")
-                        .font(.footnote)
-                        .foregroundStyle(SemanticColors.dangerText)
-                }
-                Spacer()
-            }
-            .padding(16)
-            .background(themeStore.palette.background)
-            .navigationTitle("Ảnh xác thực chấm công")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Đóng", action: onClose)
-                }
-            }
-        }
-        .hrpSheetPresentation(detents: [.medium, .large])
-        .accessibilityIdentifier("attendance_photo_dialog")
-    }
 }

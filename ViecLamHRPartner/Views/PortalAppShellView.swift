@@ -124,7 +124,10 @@ struct PortalAppShellView: View {
         let effectiveTab = PortalRouteGuard.isTabAccessible(activeTab, for: currentActor)
             ? activeTab
             : PortalRouteGuard.defaultLandingTab(currentActor)
-        let highlightedBottomTab: PortalAppTab = (effectiveTab == .workerComplaints || effectiveTab == .workerReferrals)
+        let highlightedBottomTab: PortalAppTab = (
+            effectiveTab == .workerComplaints
+            || effectiveTab == .workerEpisodes
+        )
             ? .workerProfile
             : effectiveTab
 
@@ -276,15 +279,31 @@ struct PortalAppShellView: View {
         case .workerEpisodes:
             WorkerEpisodesView(
                 workerService: workerService,
+                onBack: { activeTab = .workerProfile },
                 onSessionExpired: { handleSessionExpired() }
             )
         case .workerPayroll:
-            WorkerPayrollComingSoonView(onBrowseJobs: { activeTab = .jobs })
+            WorkerSalaryAdvancesView(
+                workerService: workerService,
+                onSessionExpired: { handleSessionExpired() }
+            )
         case .workerProfile:
             if let actor = currentActor {
                 WorkerProfileView(
                     actor: actor,
                     workerService: workerService,
+                    onOpenEpisodes: {
+                        toastState = nil
+                        activeTab = .workerEpisodes
+                    },
+                    onOpenAttendance: {
+                        toastState = nil
+                        activeTab = .workerAttendance
+                    },
+                    onOpenSalaryAdvances: {
+                        toastState = nil
+                        activeTab = .workerPayroll
+                    },
                     onOpenReferrals: {
                         toastState = nil
                         activeTab = .workerReferrals
@@ -316,7 +335,7 @@ struct PortalAppShellView: View {
                         workerReferralCode = code
                         workerShareBaseUrl = baseUrl
                     },
-                    onBack: { activeTab = .workerProfile },
+                    onBack: nil,
                     onSessionExpired: { handleSessionExpired() }
                 )
             }
@@ -532,7 +551,7 @@ private struct AccountMenuSheet: View {
             return [
                 (.workerAttendance, "Chấm công", "clock.badge.checkmark.fill", "menu_worker_attendance"),
                 (.workerEpisodes, "Lịch sử làm việc", "clock.arrow.circlepath", "menu_worker_history"),
-                (.workerPayroll, "Bảng lương", "wallet.pass.fill", "menu_worker_payroll"),
+                (.workerPayroll, "Lịch sử ứng lương", "wallet.pass.fill", "menu_worker_payroll"),
                 (.workerReferrals, "Giới thiệu bạn bè", "person.2.fill", "menu_worker_referrals"),
                 (.workerComplaints, WorkerComplaintsCopy.screenTitle, "exclamationmark.bubble.fill", "menu_worker_complaints"),
                 (.workerProfile, "Hồ sơ NLĐ", "person.text.rectangle.fill", "menu_worker_profile")

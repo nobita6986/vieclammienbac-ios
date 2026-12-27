@@ -92,10 +92,10 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
         case .login: return "Đăng nhập"
         case .workerAttendance: return "Chấm công"
         case .workerEpisodes: return "Lịch sử"
-        case .workerPayroll: return "Bảng lương"
+        case .workerPayroll: return "Ứng lương"
         case .workerProfile: return "Hồ sơ"
         case .workerComplaints: return "Khiếu nại"
-        case .workerReferrals: return "Giới thiệu bạn"
+        case .workerReferrals: return "Giới thiệu"
         case .partnerRecruitment: return "Tuyển dụng"
         case .partnerWorkers: return "NLĐ"
         case .partnerFinance: return "Công nợ"
@@ -164,7 +164,7 @@ enum PortalRouteGuard {
             return [.jobs, .intro, .contact, .login]
         }
         if actor.isWorker {
-            return [.jobs, .workerPayroll, .workerAttendance, .workerEpisodes, .workerProfile]
+            return [.jobs, .workerPayroll, .workerAttendance, .workerReferrals, .workerProfile]
         }
         if actor.isVendor {
             return [.jobs, .partnerRecruitment, .partnerWorkers, .partnerFinance, .partnerProfile]
@@ -179,7 +179,12 @@ enum PortalRouteGuard {
         if tabsForRole(actor).contains(tab) {
             return true
         }
-        if actor?.isWorker == true && (tab == .workerComplaints || tab == .workerReferrals) {
+        if actor?.isWorker == true && (
+            tab == .workerAttendance
+            || tab == .workerEpisodes
+            || tab == .workerComplaints
+            || tab == .workerReferrals
+        ) {
             return true
         }
         return false
@@ -187,7 +192,7 @@ enum PortalRouteGuard {
 
     static func defaultLandingTab(_ actor: PortalActor?) -> PortalAppTab {
         guard let actor else { return .jobs }
-        if actor.isWorker { return .workerAttendance }
+        if actor.isWorker { return .jobs }
         if actor.isVendor { return .partnerRecruitment }
         if actor.isCollaborator { return .partnerProfile }
         return .jobs
