@@ -283,14 +283,23 @@ final class WorkerSalaryAdvancesViewModel: ObservableObject {
 
 struct WorkerSalaryAdvancesView: View {
     let workerService: WorkerPortalService
+    @Binding var requestedMonth: String?
+    var embeddedInPayrollHub: Bool = false
     let onSessionExpired: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
     @StateObject private var viewModel: WorkerSalaryAdvancesViewModel
     @State private var activeLightbox: SalaryAdvanceLightboxItem? = nil
 
-    init(workerService: WorkerPortalService, onSessionExpired: @escaping () -> Void) {
+    init(
+        workerService: WorkerPortalService,
+        requestedMonth: Binding<String?> = .constant(nil),
+        embeddedInPayrollHub: Bool = false,
+        onSessionExpired: @escaping () -> Void
+    ) {
         self.workerService = workerService
+        self._requestedMonth = requestedMonth
+        self.embeddedInPayrollHub = embeddedInPayrollHub
         self.onSessionExpired = onSessionExpired
         _viewModel = StateObject(wrappedValue: WorkerSalaryAdvancesViewModel(workerService: workerService))
     }
@@ -363,7 +372,9 @@ struct WorkerSalaryAdvancesView: View {
                     }
                 }
 
-                payslipComingSoonNote
+                if !embeddedInPayrollHub {
+                    payslipComingSoonNote
+                }
             }
             .padding(16)
         }
@@ -372,7 +383,17 @@ struct WorkerSalaryAdvancesView: View {
             await viewModel.loadInitial()
         }
         .task {
-            await viewModel.loadInitial()
+            if let reqMonth = requestedMonth?.nilIfEmpty {
+                requestedMonth = nil
+                await viewModel.selectMonth(reqMonth)
+            } else {
+                await viewModel.loadInitial()
+            }
+        }
+        .onChange(of: requestedMonth) { next in
+            guard let reqMonth = next?.nilIfEmpty else { return }
+            requestedMonth = nil
+            Task { await viewModel.selectMonth(reqMonth) }
         }
         .onChange(of: viewModel.sessionExpired) { expired in
             if expired { onSessionExpired() }

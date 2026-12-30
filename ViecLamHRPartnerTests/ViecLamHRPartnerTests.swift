@@ -3717,7 +3717,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceKindLabel("CASH_HANDOVER_PHOTO"), "Ảnh nhận tiền mặt")
         XCTAssertEqual(WorkerSalaryAdvanceContract.formatEvidenceKindLabel("UNKNOWN_KIND"), "Ảnh chứng từ")
 
-        XCTAssertEqual(PortalAppTab.workerPayroll.label, "Ứng lương")
+        XCTAssertEqual(PortalAppTab.workerPayroll.label, "Bảng lương")
 
         let workerActor = PortalActor(
             appUserId: "u-w1",
@@ -4032,7 +4032,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let workerTabs = PortalRouteGuard.tabsForRole(worker)
         XCTAssertEqual(workerTabs, [.jobs, .workerPayroll, .workerAttendance, .workerReferrals, .workerProfile])
-        XCTAssertEqual(workerTabs.map(\.label), ["Việc làm", "Ứng lương", "Chấm công", "Giới thiệu", "Hồ sơ"])
+        XCTAssertEqual(workerTabs.map(\.label), ["Việc làm", "Bảng lương", "Chấm công", "Giới thiệu", "Hồ sơ"])
         XCTAssertEqual(PortalRouteGuard.defaultLandingTab(worker), .jobs)
         XCTAssertEqual(PortalRouteGuard.defaultLandingTab(nil), .jobs)
         XCTAssertEqual(PortalRouteGuard.resolvePostLoginNavigation(actor: worker, pendingDeepLink: nil).tab, .jobs)
@@ -4365,5 +4365,594 @@ final class ViecLamHRPartnerTests: XCTestCase {
         XCTAssertFalse(vm.showOpenAppSettingsButton)
         XCTAssertEqual(loc.captureCalls, 1)
         XCTAssertNotNil(vm.prefetchedGps)
+    }
+
+    // 43. Gói A1: Workday check & payslips forward-compatible Codable decoding, countdown, confirm & dispute actions
+    @MainActor
+    func testWorkdayCheckAndPayslipsDecodingConfirmDisputeAndAdvanceJump() async throws {
+        let periodId = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb"
+        let rowId = "11111111-2222-4333-8444-555555555555"
+        let payslipRowId = "22222222-3333-4444-8555-666666666666"
+        let entryId = "33333333-4444-4555-8666-777777777777"
+        let batchId = "44444444-5555-4666-8777-888888888888"
+
+        // Countdown formatter cases
+        let baseDate = ISO8601DateFormatter().date(from: "2026-12-30T10:00:00Z")!
+        let cDays = WorkerPayrollContract.formatCountdown(deadlineIso: "2027-01-01T15:00:00Z", now: baseDate)
+        XCTAssertFalse(cDays.expired)
+        XCTAssertEqual(cDays.label, "Còn 2 ngày 5 giờ")
+
+        let cHours = WorkerPayrollContract.formatCountdown(deadlineIso: "2026-12-30T13:30:00Z", now: baseDate)
+        XCTAssertFalse(cHours.expired)
+        XCTAssertEqual(cHours.label, "Còn 3 giờ 30 phút")
+
+        let cExpired = WorkerPayrollContract.formatCountdown(deadlineIso: "2026-12-30T09:00:00Z", now: baseDate)
+        XCTAssertTrue(cExpired.expired)
+        XCTAssertEqual(cExpired.label, "Đã hết thời gian check công")
+
+        XCTAssertEqual(WorkerPayrollContract.validAdvanceMonth(fromPeriodCode: "2026-12"), "2026-12")
+        XCTAssertNil(WorkerPayrollContract.validAdvanceMonth(fromPeriodCode: "invalid"))
+
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if req.httpMethod == "GET" && path == "/api/worker/workday-check" {
+                let body: [String: Any] = [
+                    "ok": true,
+                    "future_extra_root_key": "ignored",
+                    "worker": [
+                        "worker_account_id": "w-acc-1",
+                        "worker_id": "w-1",
+                        "worker_code": "NLD-001",
+                        "display_name": "Nguyễn Văn An"
+                    ],
+                    "periods": [[
+                        "period_id": periodId,
+                        "period_code": "2026-12",
+                        "label": "Tháng 12/2026",
+                        "default_start_date": "2026-12-01",
+                        "default_end_date": "2026-12-31",
+                        "status": "OPEN",
+                        "unknown_period_flag": true
+                    ]],
+                    "items": [[
+                        "row_id": rowId,
+                        "batch_id": batchId,
+                        "period_id": periodId,
+                        "period_code": "2026-12",
+                        "period_label": "Tháng 12/2026",
+                        "project_id": "PRJ_A",
+                        "project_name": "Nhà máy Linh kiện Alpha",
+                        "entry_id": entryId,
+                        "employee_code": "NV-001",
+                        "total_workdays": "25.5",
+                        "hc_workdays": 22,
+                        "cn_workdays": 3.5,
+                        "holiday_workdays": 0,
+                        "prev_month_workdays": NSNull(),
+                        "total_hours": 212,
+                        "match_tier": "AUTO_DETERMINISTIC",
+                        "check_deadline_at": "2027-01-02T17:00:00Z",
+                        "check_window_days": 3,
+                        "check_window_status": "OPEN",
+                        "confirmation_state": NSNull(),
+                        "can_confirm": true,
+                        "can_dispute": true,
+                        "unknown_future_metric": 999
+                    ]]
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+            }
+            if req.httpMethod == "POST" && path == "/api/worker/workday-check/confirm" {
+                let resp: [String: Any] = [
+                    "ok": true,
+                    "already_confirmed": false,
+                    "confirmation": [
+                        "confirmation_id": "c-1",
+                        "row_id": rowId,
+                        "period_id": periodId,
+                        "project_id": "PRJ_A",
+                        "confirmation_state": "CONFIRMED_BY_WORKER",
+                        "confirmed_at": "2026-12-30T11:00:00Z",
+                        "worker_note": NSNull()
+                    ]
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: resp))
+            }
+            if req.httpMethod == "POST" && path == "/api/worker/disputes" {
+                let resp: [String: Any] = [
+                    "ok": true,
+                    "data": [
+                        "dispute": [
+                            "request_id": "d-1",
+                            "request_code": "WDR-2026-0001",
+                            "status": "IN_PROGRESS"
+                        ]
+                    ]
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: resp))
+            }
+            if req.httpMethod == "GET" && path == "/api/worker/payslips" {
+                let body: [String: Any] = [
+                    "ok": true,
+                    "worker": [
+                        "worker_account_id": "w-acc-1",
+                        "display_name": "Nguyễn Văn An"
+                    ],
+                    "periods": [[
+                        "period_id": periodId,
+                        "period_code": "2026-12",
+                        "label": "Tháng 12/2026",
+                        "status": "OPEN"
+                    ]],
+                    "items": [[
+                        "payslip_row_id": payslipRowId,
+                        "payslip_batch_id": batchId,
+                        "period_id": periodId,
+                        "period_code": "2026-12",
+                        "period_label": "Tháng 12/2026",
+                        "project_id": "PRJ_A",
+                        "project_name": "Nhà máy Linh kiện Alpha",
+                        "entry_id": entryId,
+                        "employee_code": "NV-001",
+                        "total_workdays": 25.5,
+                        "base_salary_vnd": "6500000",
+                        "overtime_salary_vnd": "2100000",
+                        "allowance_bonus_vnd": "1400000",
+                        "gross_income_vnd": "10000000",
+                        "advance_deduction_vnd": "2000000",
+                        "system_advance_deduction_vnd": "2000000",
+                        "other_deduction_vnd": "150000",
+                        "net_pay_vnd": "7850000",
+                        "payment_status": "PAID",
+                        "paid_at": "2026-12-30T08:00:00Z",
+                        "confirmation_state": NSNull(),
+                        "can_confirm": true,
+                        "can_dispute": true,
+                        "extra_server_field": "ignored"
+                    ]]
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+            }
+            if req.httpMethod == "POST" && path == "/api/worker/payslips/\(payslipRowId)/confirm" {
+                let rawBody = MockURLProtocol.capturedRequests.last?.bodyData ?? req.httpBody ?? Data()
+                let parsed = (try? JSONSerialization.jsonObject(with: rawBody)) as? [String: Any]
+                let action = (parsed?["action"] as? String) ?? "CONFIRM"
+                let isDispute = action == "DISPUTE"
+                let resp: [String: Any] = [
+                    "ok": true,
+                    "already_confirmed": false,
+                    "confirmation": [
+                        "confirmation_id": "pc-1",
+                        "payslip_row_id": payslipRowId,
+                        "period_id": periodId,
+                        "project_id": "PRJ_A",
+                        "confirmation_state": isDispute ? "DISPUTED" : "CONFIRMED_BY_WORKER",
+                        "confirmed_at": "2026-12-30T11:05:00Z",
+                        "dispute_request_id": isDispute ? "pd-1" : NSNull(),
+                        "worker_note": NSNull()
+                    ],
+                    "dispute": isDispute ? [
+                        "request_id": "pd-1",
+                        "request_code": "PSD-2026-0009",
+                        "status": "IN_PROGRESS",
+                        "project_id": "PRJ_A",
+                        "period_id": periodId
+                    ] : NSNull()
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: resp))
+            }
+            return (404, [:], Data())
+        }
+
+        let service = WorkerPortalService(httpClient: makeMockClient())
+
+        // Workday check list & confirm
+        let checks = try await service.fetchWorkdayChecks()
+        XCTAssertEqual(checks.items.count, 1)
+        XCTAssertEqual(checks.items[0].totalWorkdays, 25.5)
+        XCTAssertEqual(checks.items[0].hcWorkdays, 22)
+        XCTAssertTrue(checks.items[0].canConfirm)
+
+        let confirmRes = try await service.confirmWorkdayCheck(rowId: rowId)
+        XCTAssertEqual(confirmRes.confirmation.confirmationState, "CONFIRMED_BY_WORKER")
+        XCTAssertFalse(confirmRes.alreadyConfirmed)
+
+        // Workday dispute inline
+        let disputeRes = try await service.createWorkdayDispute(
+            entryId: entryId,
+            periodId: periodId,
+            reasonCode: .missingWorkdays,
+            reasonText: "Em đi làm đủ 26 công nhưng chỉ ghi 25.5",
+            expectedWorkdays: 26,
+            idempotencyKey: "idem-workday-dispute-001"
+        )
+        XCTAssertEqual(disputeRes.requestCode, "WDR-2026-0001")
+        let disputeReq = MockURLProtocol.capturedRequests.first(where: { $0.url.path == "/api/worker/disputes" })
+        XCTAssertEqual(disputeReq?.headers["Idempotency-Key"], "idem-workday-dispute-001")
+
+        // Payslips list, confirm & dispute
+        let payslips = try await service.fetchPayslips()
+        XCTAssertEqual(payslips.items.count, 1)
+        XCTAssertEqual(payslips.items[0].netPayVnd, "7850000")
+        XCTAssertEqual(payslips.items[0].advanceDeductionVnd, "2000000")
+        XCTAssertTrue(payslips.items[0].isPaid)
+
+        let confirmPayslipRes = try await service.confirmPayslip(rowId: payslipRowId)
+        XCTAssertEqual(confirmPayslipRes.confirmation.confirmationState, "CONFIRMED_BY_WORKER")
+        XCTAssertNil(confirmPayslipRes.dispute)
+
+        let disputePayslipRes = try await service.disputePayslip(
+            rowId: payslipRowId,
+            reasonText: "Khoản trừ ứng lương đang lệch 500k",
+            idempotencyKey: "idem-payslip-dispute-001"
+        )
+        XCTAssertEqual(disputePayslipRes.confirmation.confirmationState, "DISPUTED")
+        XCTAssertEqual(disputePayslipRes.dispute?.requestCode, "PSD-2026-0009")
+
+        // Canonical salary advance evidence preview path
+        let evidencePath = try WorkerSalaryAdvanceContract.buildEvidencePreviewPath(
+            requestId: "55555555-6666-4777-8888-999999999999",
+            version: 2
+        )
+        XCTAssertEqual(
+            evidencePath,
+            "/api/worker/salary-advances/55555555-6666-4777-8888-999999999999/evidence/2/preview"
+        )
+    }
+
+    // 44. Gói A2: Privacy & Data Deletion URLs per portal host + QuickApply optional campaign_id payload
+    func testPrivacyLinksAndQuickApplyCampaignIdPayload() async throws {
+        XCTAssertEqual(
+            PortalLegalLinks.privacyPolicyUrl(baseUrl: "https://hrpartner.vn").absoluteString,
+            "https://hrpartner.vn/chinh-sach-bao-mat"
+        )
+        XCTAssertEqual(
+            PortalLegalLinks.dataDeletionUrl(baseUrl: "https://hrpartner.vn").absoluteString,
+            "https://hrpartner.vn/xoa-du-lieu"
+        )
+        XCTAssertEqual(
+            PortalLegalLinks.privacyPolicyUrl(baseUrl: "https://x-ai.click/").absoluteString,
+            "https://x-ai.click/chinh-sach-bao-mat"
+        )
+        XCTAssertEqual(
+            PortalLegalLinks.dataDeletionUrl(baseUrl: "x-ai.click").absoluteString,
+            "https://x-ai.click/xoa-du-lieu"
+        )
+
+        let campaignId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        let guestPayload = try PublicJobsContract.buildQuickApplyPayload(
+            applicantName: "Trần Thị Mai",
+            applicantPhone: "0912345678",
+            idempotencyKey: "1234567890abcdef1234",
+            refCode: "GT-1234",
+            campaignId: campaignId
+        )
+        XCTAssertEqual(guestPayload["campaign_id"] as? String, campaignId)
+        XCTAssertEqual(guestPayload["ref_code"] as? String, "GT-1234")
+
+        let invalidCampaignPayload = try PublicJobsContract.buildQuickApplyPayload(
+            applicantName: "Trần Thị Mai",
+            applicantPhone: "0912345678",
+            idempotencyKey: "1234567890abcdef1234",
+            campaignId: "not-a-uuid"
+        )
+        XCTAssertNil(invalidCampaignPayload["campaign_id"])
+
+        let workerPayload = try PublicJobsContract.buildWorkerProfileApplyPayload(
+            supplementalPhone: nil,
+            idempotencyKey: "1234567890abcdef1234",
+            campaignId: campaignId.uppercased()
+        )
+        XCTAssertEqual(workerPayload["campaign_id"] as? String, campaignId)
+
+        // End-to-end HTTP assertion for campaign_id in quick-apply request body
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = { _ in
+            let resp: [String: Any] = [
+                "schema_version": 1,
+                "data": [
+                    "status": "ACCEPTED",
+                    "application_id": "app-99",
+                    "submitted_at": "2026-12-30T12:00:00Z",
+                    "idempotent_replay": false
+                ]
+            ]
+            return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: resp))
+        }
+        let service = PublicJobsService(httpClient: makeMockClient())
+        let res = try await service.submitQuickApply(
+            slug: "cong-ty-hot",
+            applicantName: "Lê Văn Bình",
+            applicantPhone: "0988777666",
+            idempotencyKey: "1234567890abcdef5678",
+            campaignId: campaignId
+        )
+        XCTAssertEqual(res.applicationId, "app-99")
+        let req = try XCTUnwrap(MockURLProtocol.capturedRequests.first)
+        let sentBody = try XCTUnwrap(req.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(sentBody["campaign_id"] as? String, campaignId)
+    }
+
+    // 45. Gói A3: Standardized Deep Link Router (all Plan Section A3 routes including sub-tabs & aliases)
+    func testStandardizedSectionA3DeepLinkRoutingAndSubTabs() {
+        let worker = PortalActor(
+            appUserId: "w-a3",
+            displayName: "NLĐ A3",
+            workerAccount: WorkerAccountInfo(
+                cccdMasked: "********9999",
+                cccdLast4: "9999",
+                accountState: "ACTIVE",
+                mustChangePassword: false,
+                verifiedEpisodeCount: 1
+            )
+        )
+        let campaignId = "12345678-1234-4123-8123-123456789abc"
+
+        // 1. Job Hot: /viec-lam/{slug}, vlmb://viec-lam/{slug}, vlmb://jobs/{slug}
+        let webJobPath = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "https://hrpartner.vn/viec-lam/nha-may-foxconn?campaign_id=\(campaignId)")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink(webJobPath, actor: nil), .openTab(.jobs))
+        let webJobExtras = PortalRouteGuard.parseDeepLinkExtras(webJobPath)
+        XCTAssertEqual(webJobExtras.jobSlug, "nha-may-foxconn")
+        XCTAssertEqual(webJobExtras.campaignId, campaignId)
+
+        let customJobAlias = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "vlmb://jobs/nha-may-samsung?ref=GT-1001")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink(customJobAlias, actor: nil), .openTab(.jobs))
+        let aliasExtras = PortalRouteGuard.parseDeepLinkExtras(customJobAlias)
+        XCTAssertEqual(aliasExtras.jobSlug, "nha-may-samsung")
+        XCTAssertEqual(aliasExtras.referralCode, "GT-1001")
+
+        // 2. Check công: /worker/payroll?tab=check
+        let checkPath = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "vlmb://worker/payroll?tab=check")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink(checkPath, actor: worker), .openTab(.workerPayroll))
+        XCTAssertEqual(PortalRouteGuard.parseDeepLinkExtras(checkPath).payrollSubTab, .check)
+
+        // 3. Phiếu lương: /worker/payroll?tab=payslips
+        let payslipsPath = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "https://hrpartner.vn/worker/payroll?tab=payslips")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink(payslipsPath, actor: worker), .openTab(.workerPayroll))
+        XCTAssertEqual(PortalRouteGuard.parseDeepLinkExtras(payslipsPath).payrollSubTab, .payslips)
+
+        // 4. Lịch sử ứng lương: /worker/salary-advances?month=2026-12
+        let advancesPath = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "vlmb://worker/salary-advances?month=2026-12")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink(advancesPath, actor: worker), .openTab(.workerPayroll))
+        let advExtras = PortalRouteGuard.parseDeepLinkExtras(advancesPath)
+        XCTAssertEqual(advExtras.payrollSubTab, .advances)
+        XCTAssertEqual(advExtras.salaryAdvanceMonth, "2026-12")
+
+        // 5. Khiếu nại: /worker/complaints/{id}
+        let complaintPath = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "vlmb://worker/complaints/cmp-42")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink(complaintPath, actor: worker), .openTab(.workerComplaints))
+        XCTAssertEqual(PortalRouteGuard.parseDeepLinkExtras(complaintPath).complaintId, "cmp-42")
+
+        // 6. Giới thiệu bạn bè: /worker/referrals
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink("/worker/referrals", actor: worker), .openTab(.workerReferrals))
+
+        // 7. Hộp thư thông báo: vlmb://notifications (guest & worker) and /worker/notifications (worker / deferred for guest)
+        let guestNotifPath = PortalRouteGuard.extractDeepLinkPath(
+            from: URL(string: "vlmb://notifications")!,
+            allowedHost: "hrpartner.vn"
+        )
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink(guestNotifPath, actor: nil), .openTab(.jobs))
+        let guestNotifExtras = PortalRouteGuard.parseDeepLinkExtras(guestNotifPath)
+        XCTAssertTrue(guestNotifExtras.openNotificationsInbox)
+        XCTAssertEqual(guestNotifExtras.notificationsTab, .promo)
+
+        XCTAssertEqual(PortalRouteGuard.resolveDeepLink("/worker/notifications", actor: worker), .openTab(.jobs))
+        let workerNotifExtras = PortalRouteGuard.parseDeepLinkExtras("/worker/notifications")
+        XCTAssertTrue(workerNotifExtras.openNotificationsInbox)
+        XCTAssertEqual(workerNotifExtras.notificationsTab, .personal)
+
+        if case .denied(let fallback, _) = PortalRouteGuard.resolveDeepLink("/worker/notifications", actor: nil) {
+            XCTAssertEqual(fallback, .login)
+        } else {
+            XCTFail("Expected guest /worker/notifications to redirect to login")
+        }
+    }
+
+    // 46. Gói B: Push device sync (launch, token, toggle, province, guest-preserving logout), 2-tab inbox, track-open, read/read-all & cold-start routing
+    @MainActor
+    func testPushDeviceSyncInboxTwoTabsTrackOpenReadAllAndColdStartRouting() async throws {
+        let suiteName = "vlmb_push_test_\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let campaignId = "aaaaaaaa-0000-4000-8000-111111111111"
+        let notifId1 = "bbbbbbbb-0000-4000-8000-222222222222"
+        let notifId2 = "cccccccc-0000-4000-8000-333333333333"
+
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            if req.httpMethod == "PUT" && path == "/api/public/jobs/push-devices" {
+                return (200, ["Content-Type": "application/json"], Data(#"{"ok":true}"#.utf8))
+            }
+            if req.httpMethod == "DELETE" && path == "/api/public/jobs/push-devices" {
+                return (200, ["Content-Type": "application/json"], Data(#"{"ok":true,"device":{"updated":true,"keep_guest":true}}"#.utf8))
+            }
+            if req.httpMethod == "GET" && path == "/api/public/jobs/notifications" {
+                let body: [String: Any] = [
+                    "ok": true,
+                    "items": [[
+                        "campaign_id": campaignId,
+                        "title": "Tuyển gấp 200 công nhân Bắc Ninh",
+                        "body": "Thu nhập 12-15 triệu, hỗ trợ ứng lương tuần.",
+                        "category": "HOT_JOB",
+                        "cta_label": "Xem việc ngay",
+                        "deep_link_path": "/viec-lam/cong-ty-bac-ninh",
+                        "sent_at": "2026-12-30T10:00:00Z",
+                        "unknown_campaign_metric": 123
+                    ]],
+                    "total": 1,
+                    "has_more": false
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+            }
+            if req.httpMethod == "POST" && path == "/api/public/jobs/notifications/\(campaignId)/track-open" {
+                return (200, ["Content-Type": "application/json"], Data(#"{"ok":true}"#.utf8))
+            }
+            if req.httpMethod == "GET" && path == "/api/worker/notifications" {
+                let body: [String: Any] = [
+                    "ok": true,
+                    "unread_count": 2,
+                    "total": 2,
+                    "has_more": false,
+                    "items": [
+                        [
+                            "notification_id": notifId1,
+                            "event_type": "WORKDAY_CHECK_OPENED",
+                            "title": "Mở check công Tháng 12/2026",
+                            "body": "Vui lòng kiểm tra và xác nhận công trước ngày 02/01.",
+                            "deep_link_path": "/worker/payroll?tab=check",
+                            "read_at": NSNull(),
+                            "created_at": "2026-12-30T09:00:00Z",
+                            "extra_field": "ignored"
+                        ],
+                        [
+                            "notification_id": notifId2,
+                            "event_type": "PAYSLIP_PUBLISHED",
+                            "title": "Đã phát hành phiếu lương Tháng 12",
+                            "body": "Xem chi tiết thu nhập và thực lĩnh của bạn.",
+                            "deep_link_path": "/worker/payroll?tab=payslips",
+                            "read_at": NSNull(),
+                            "created_at": "2026-12-30T09:30:00Z"
+                        ]
+                    ]
+                ]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+            }
+            if req.httpMethod == "POST" && path == "/api/worker/notifications/\(notifId1)/read" {
+                return (200, ["Content-Type": "application/json"], Data(#"{"ok":true,"notification_id":"\#(notifId1)","read_at":"2026-12-30T10:00:00Z","unread_count":1}"#.utf8))
+            }
+            if req.httpMethod == "POST" && path == "/api/worker/notifications/read-all" {
+                return (200, ["Content-Type": "application/json"], Data(#"{"ok":true,"marked_count":1,"unread_count":0}"#.utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        let client = makeMockClient(baseUrl: "https://x-ai.click")
+        let notifService = NotificationService(httpClient: client)
+        let bridge = NoopVlmbPushBridge()
+        let deviceStore = InMemoryPushDeviceIdStore(initial: "vlmb-device-test-001")
+        let manager = VlmbPushNotificationManager(
+            notificationService: notifService,
+            defaults: testDefaults,
+            deviceIdStore: deviceStore,
+            systemBridge: bridge,
+            apnsEnvironmentProvider: { "sandbox" }
+        )
+
+        // 1. Smart rationale triggers once when .notDetermined
+        await manager.refreshAuthorizationStatusAndPromptIfNeeded(triggerRationale: true)
+        XCTAssertTrue(manager.shouldShowPermissionRationale)
+        await manager.confirmPermissionRationaleAndRequestAuthorization()
+        XCTAssertFalse(manager.shouldShowPermissionRationale)
+        XCTAssertEqual(bridge.requestAuthCallCount, 1)
+        XCTAssertEqual(bridge.registerRemoteCallCount, 1)
+
+        // 2. APNs token registration -> PUT /api/public/jobs/push-devices (32-byte / 64-char hex APNs token)
+        let fakeToken = Data((0..<32).map { UInt8($0) })
+        let expectedTokenHex = NotificationContract.encodeDeviceTokenHex(fakeToken)
+        XCTAssertEqual(expectedTokenHex.count, 64)
+        manager.didRegisterForRemoteNotifications(deviceToken: fakeToken)
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        let putReqs1 = MockURLProtocol.capturedRequests.filter {
+            $0.method == "PUT" && $0.url.path == "/api/public/jobs/push-devices"
+        }
+        XCTAssertGreaterThanOrEqual(putReqs1.count, 1)
+        let firstPutBody = try XCTUnwrap(putReqs1.first?.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(firstPutBody["platform"] as? String, "ios_apns")
+        XCTAssertEqual(firstPutBody["device_id"] as? String, "vlmb-device-test-001")
+        XCTAssertEqual(firstPutBody["push_token"] as? String, expectedTokenHex)
+        XCTAssertEqual(firstPutBody["apns_environment"] as? String, "sandbox")
+        XCTAssertEqual(firstPutBody["opt_in_promo"] as? Bool, true)
+        XCTAssertEqual(firstPutBody["opt_in_personal"] as? Bool, true)
+
+        // 3. Toggle & province filter sync (uppercased province_code)
+        await manager.updatePreferences(optInPromo: false, optInPersonal: true)
+        await manager.updatePreferredProvince(code: "bac_ninh")
+        let latestPut = try XCTUnwrap(
+            MockURLProtocol.capturedRequests.last(where: { $0.method == "PUT" && $0.url.path == "/api/public/jobs/push-devices" })
+        )
+        let latestPutBody = try XCTUnwrap(latestPut.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(latestPutBody["opt_in_promo"] as? Bool, false)
+        XCTAssertEqual(latestPutBody["opt_in_personal"] as? Bool, true)
+        XCTAssertEqual(latestPutBody["preferred_province_code"] as? String, "BAC_NINH")
+
+        // 4. 2-tab Inbox load, badge update, mark-read, mark-all-read
+        let inboxVm = NotificationInboxViewModel(notificationService: notifService, pushManager: manager)
+        await inboxVm.loadPublicNotifications()
+        XCTAssertEqual(inboxVm.publicItems.count, 1)
+        XCTAssertEqual(inboxVm.publicItems[0].campaignId, campaignId)
+
+        await inboxVm.loadPersonalNotifications(isWorker: true)
+        XCTAssertEqual(inboxVm.personalItems.count, 2)
+        XCTAssertEqual(inboxVm.unreadCount, 2)
+        XCTAssertEqual(bridge.lastBadgeCount, 2)
+
+        await inboxVm.markRead(item: inboxVm.personalItems[0])
+        XCTAssertEqual(inboxVm.unreadCount, 1)
+        XCTAssertEqual(bridge.lastBadgeCount, 1)
+        XCTAssertTrue(MockURLProtocol.capturedRequests.contains(where: {
+            $0.method == "POST" && $0.url.path == "/api/worker/notifications/\(notifId1)/read"
+        }))
+
+        await inboxVm.markAllRead()
+        XCTAssertEqual(inboxVm.unreadCount, 0)
+        XCTAssertEqual(bridge.lastBadgeCount, 0)
+        XCTAssertTrue(MockURLProtocol.capturedRequests.contains(where: {
+            $0.method == "POST" && $0.url.path == "/api/worker/notifications/read-all"
+        }))
+
+        // 5. Cold-start / warm-start push tap routing + track-open
+        manager.handleNotificationTap(userInfo: [
+            "aps": ["alert": ["title": "Việc hot Bắc Ninh", "body": "Lương 15 triệu"]],
+            "deep_link_path": "/viec-lam/cong-ty-bac-ninh",
+            "campaign_id": campaignId
+        ])
+        let pendingAction = manager.consumePendingRouteAction()
+        XCTAssertEqual(pendingAction?.deepLinkPath, "/viec-lam/cong-ty-bac-ninh")
+        XCTAssertEqual(pendingAction?.campaignId, campaignId)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        let trackOpenReq = try XCTUnwrap(MockURLProtocol.capturedRequests.first(where: {
+            $0.method == "POST" && $0.url.path == "/api/public/jobs/notifications/\(campaignId)/track-open"
+        }))
+        let trackOpenBody = try XCTUnwrap(trackOpenReq.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(trackOpenBody["device_id"] as? String, "vlmb-device-test-001")
+
+        // 6. Logout clears badge/unread to 0, calls DELETE keep_guest=true, and refreshes guest registration via PUT
+        let putCountBeforeLogout = MockURLProtocol.capturedRequests.filter {
+            $0.method == "PUT" && $0.url.path == "/api/public/jobs/push-devices"
+        }.count
+        await manager.handleLogoutKeepingGuestRegistration()
+        XCTAssertEqual(manager.unreadCount, 0)
+        XCTAssertEqual(bridge.lastBadgeCount, 0)
+        let deleteReq = try XCTUnwrap(MockURLProtocol.capturedRequests.last(where: {
+            $0.method == "DELETE" && $0.url.path == "/api/public/jobs/push-devices"
+        }))
+        let deleteQuery = URLComponents(url: deleteReq.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(deleteQuery.first(where: { $0.name == "keep_guest" })?.value, "true")
+        let putCountAfterLogout = MockURLProtocol.capturedRequests.filter {
+            $0.method == "PUT" && $0.url.path == "/api/public/jobs/push-devices"
+        }.count
+        XCTAssertEqual(putCountAfterLogout, putCountBeforeLogout + 1)
     }
 }

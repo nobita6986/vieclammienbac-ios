@@ -233,6 +233,12 @@ struct PortalLoginView: View {
                 }
                 .padding(16)
                 .hrpCardSurface(cornerRadius: HrpDesignTokens.radiusHero)
+
+                PortalLegalLinksCard(
+                    title: "Pháp lý & Bảo mật",
+                    baseUrl: PortalEnvironment.defaultBaseUrl,
+                    idPrefix: "login_legal"
+                )
             }
             .padding(16)
         }

@@ -610,11 +610,25 @@ enum PublicJobsContract {
         return comps.string ?? "/api/public/jobs/\(cleanSlug)?include_contact=true"
     }
 
+    private static let campaignIdRegex = try! NSRegularExpression(
+        pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )
+
+    static func sanitizeCampaignId(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        let range = NSRange(location: 0, length: trimmed.utf16.count)
+        guard campaignIdRegex.firstMatch(in: trimmed, range: range) != nil else { return nil }
+        return trimmed.lowercased()
+    }
+
     static func buildQuickApplyPayload(
         applicantName: String,
         applicantPhone: String,
         idempotencyKey: String,
-        refCode: String? = nil
+        refCode: String? = nil,
+        campaignId: String? = nil
     ) throws -> [String: Any] {
         guard let name = normalizeApplicantName(applicantName) else {
             throw PortalApiError(
@@ -647,13 +661,17 @@ enum PublicJobsContract {
         if let cleanRef = refCode?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
             payload["ref_code"] = cleanRef.uppercased()
         }
+        if let cleanCampaignId = sanitizeCampaignId(campaignId) {
+            payload["campaign_id"] = cleanCampaignId
+        }
         return payload
     }
 
     static func buildWorkerProfileApplyPayload(
         supplementalPhone: String?,
         idempotencyKey: String,
-        refCode: String? = nil
+        refCode: String? = nil,
+        campaignId: String? = nil
     ) throws -> [String: Any] {
         guard isValidIdempotencyKey(idempotencyKey) else {
             throw PortalApiError(
@@ -679,6 +697,9 @@ enum PublicJobsContract {
         }
         if let cleanRef = refCode?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
             payload["ref_code"] = cleanRef.uppercased()
+        }
+        if let cleanCampaignId = sanitizeCampaignId(campaignId) {
+            payload["campaign_id"] = cleanCampaignId
         }
         return payload
     }

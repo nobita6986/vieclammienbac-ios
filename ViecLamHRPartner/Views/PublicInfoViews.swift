@@ -62,6 +62,11 @@ struct PublicContactView: View {
             VStack(spacing: 12) {
                 CompanyBrandHeaderCard()
                 HrpContactChannelsCard()
+                PortalLegalLinksCard(
+                    title: "Pháp lý & Bảo mật",
+                    baseUrl: PortalEnvironment.defaultBaseUrl,
+                    idPrefix: "guest_contact_legal"
+                )
             }
             .padding(16)
         }

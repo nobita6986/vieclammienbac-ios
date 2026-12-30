@@ -6,8 +6,11 @@ struct PortalAppShellView: View {
     let publicJobsService: PublicJobsService
     let workerService: WorkerPortalService
     let partnerService: PartnerPortalService
+    let notificationService: NotificationService
+    @ObservedObject var pushManager: VlmbPushNotificationManager
     @Binding var deepLinkPath: String?
 
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var currentActor: PortalActor? = nil
     @State private var bootstrappingSession: Bool = true
@@ -17,12 +20,17 @@ struct PortalAppShellView: View {
     @State private var accountMenuOpen: Bool = false
     @State private var changePasswordOpen: Bool = false
     @State private var themePickerOpen: Bool = false
+    @State private var notificationInboxOpen: Bool = false
+    @State private var notificationInboxInitialTab: NotificationInboxTab = .promo
     @State private var toastState: (message: String, style: HrpToastBanner.Style)? = nil
     @State private var sessionExpiredNotice: String? = nil
     @State private var pendingPostLoginDeepLink: String? = nil
     @State private var pendingJobSlug: String? = nil
     @State private var activeIncomingRefCode: String? = nil
+    @State private var activeIncomingCampaignId: String? = nil
     @State private var pendingComplaintId: String? = nil
+    @State private var pendingPayrollSubTab: WorkerPayrollSubTab? = nil
+    @State private var pendingSalaryAdvanceMonth: String? = nil
     @State private var workerReferralCode: String? = nil
     @State private var workerShareBaseUrl: String? = nil
 
@@ -43,10 +51,59 @@ struct PortalAppShellView: View {
         .onChange(of: deepLinkPath) { newValue in
             consumeDeepLinkIfReady(newValue)
         }
+        .onChange(of: pushManager.pendingRouteAction) { _ in
+            consumePendingPushRouteIfReady()
+        }
         .onChange(of: bootstrappingSession) { ready in
             if !ready {
                 consumeDeepLinkIfReady(deepLinkPath)
+                consumePendingPushRouteIfReady()
+                Task {
+                    await pushManager.refreshAuthorizationStatusAndPromptIfNeeded(triggerRationale: true)
+                    await pushManager.syncDeviceRegistration(force: false)
+                    await pushManager.refreshUnreadCount(isWorker: currentActor?.isWorker == true)
+                }
             }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active && !bootstrappingSession {
+                Task {
+                    await pushManager.refreshAuthorizationStatusAndPromptIfNeeded(triggerRationale: false)
+                    await pushManager.refreshUnreadCount(isWorker: currentActor?.isWorker == true)
+                }
+            }
+        }
+        .sheet(isPresented: $notificationInboxOpen) {
+            NotificationInboxView(
+                notificationService: notificationService,
+                pushManager: pushManager,
+                isWorker: currentActor?.isWorker == true,
+                initialTab: notificationInboxInitialTab,
+                onOpenDeepLink: { path, campaignId in
+                    if let cid = PublicJobsContract.sanitizeCampaignId(campaignId) {
+                        activeIncomingCampaignId = cid
+                    }
+                    deepLinkPath = path
+                },
+                onOpenLogin: {
+                    activeTab = .login
+                },
+                onSessionExpired: { handleSessionExpired() }
+            )
+            .environmentObject(themeStore)
+        }
+        .sheet(isPresented: $pushManager.shouldShowPermissionRationale) {
+            PushPermissionRationaleSheet(
+                onEnable: {
+                    Task {
+                        await pushManager.confirmPermissionRationaleAndRequestAuthorization()
+                    }
+                },
+                onDismissLater: {
+                    pushManager.dismissPermissionRationale()
+                }
+            )
+            .environmentObject(themeStore)
         }
         .sheet(isPresented: $accountMenuOpen) {
             if let actor = currentActor {
@@ -199,22 +256,33 @@ struct PortalAppShellView: View {
 
             Spacer(minLength: 8)
 
-            if currentActor != nil {
-                Button {
-                    HapticsManager.lightImpact()
-                    accountMenuOpen = true
-                } label: {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(SemanticColors.textPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.92), in: Circle())
-                        .overlay(Circle().stroke(themeStore.palette.topBarBorder, lineWidth: 0.8))
-                        .frame(width: 44, height: 44)
+            HStack(spacing: 4) {
+                NotificationBellButton(
+                    unreadCount: currentActor?.isWorker == true ? pushManager.unreadCount : 0
+                ) {
+                    notificationInboxInitialTab = (currentActor?.isWorker == true && pushManager.unreadCount > 0)
+                        ? .personal
+                        : .promo
+                    notificationInboxOpen = true
                 }
-                .buttonStyle(HrpPressableButtonStyle())
-                .accessibilityLabel("Menu tài khoản")
-                .accessibilityIdentifier("header_account_menu_button")
+
+                if currentActor != nil {
+                    Button {
+                        HapticsManager.lightImpact()
+                        accountMenuOpen = true
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(SemanticColors.textPrimary)
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.92), in: Circle())
+                            .overlay(Circle().stroke(themeStore.palette.topBarBorder, lineWidth: 0.8))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .accessibilityLabel("Menu tài khoản")
+                    .accessibilityIdentifier("header_account_menu_button")
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -238,9 +306,15 @@ struct PortalAppShellView: View {
                 pendingDeepLinkSlug: pendingJobSlug,
                 onConsumeDeepLinkSlug: { pendingJobSlug = nil },
                 incomingRefCode: activeIncomingRefCode,
+                incomingCampaignId: activeIncomingCampaignId,
                 workerReferralCode: workerReferralCode,
                 workerShareBaseUrl: workerShareBaseUrl,
                 defaultBaseUrl: httpClient.normalizedBaseUrl,
+                onProvinceFilterChanged: { provinceCode in
+                    Task {
+                        await pushManager.updatePreferredProvince(code: provinceCode)
+                    }
+                },
                 onSessionExpired: { handleSessionExpired() }
             )
         case .intro:
@@ -259,12 +333,24 @@ struct PortalAppShellView: View {
                     currentActor = actor
                     sessionEpoch += 1
                     let nav = PortalRouteGuard.resolvePostLoginNavigation(actor: actor, pendingDeepLink: pending)
+                    let extras = PortalRouteGuard.parseDeepLinkExtras(pending)
                     if nav.tab == .workerComplaints {
-                        pendingComplaintId = PortalRouteGuard.parseDeepLinkExtras(pending).complaintId
+                        pendingComplaintId = extras.complaintId
+                    } else if nav.tab == .workerPayroll {
+                        pendingPayrollSubTab = extras.payrollSubTab
+                        pendingSalaryAdvanceMonth = extras.salaryAdvanceMonth
                     }
                     activeTab = nav.tab
+                    if extras.openNotificationsInbox && nav.warningMessage == nil {
+                        notificationInboxInitialTab = extras.notificationsTab ?? (actor.isWorker ? .personal : .promo)
+                        notificationInboxOpen = true
+                    }
                     if let warning = nav.warningMessage {
                         toastState = (warning, .warning)
+                    }
+                    Task {
+                        await pushManager.syncDeviceRegistration(force: true)
+                        await pushManager.refreshUnreadCount(isWorker: actor.isWorker)
                     }
                 },
                 onBrowseJobs: {
@@ -283,8 +369,14 @@ struct PortalAppShellView: View {
                 onSessionExpired: { handleSessionExpired() }
             )
         case .workerPayroll:
-            WorkerSalaryAdvancesView(
+            WorkerPayrollView(
                 workerService: workerService,
+                requestedSubTab: $pendingPayrollSubTab,
+                requestedAdvanceMonth: $pendingSalaryAdvanceMonth,
+                onOpenComplaints: {
+                    toastState = nil
+                    activeTab = .workerComplaints
+                },
                 onSessionExpired: { handleSessionExpired() }
             )
         case .workerProfile:
@@ -292,6 +384,7 @@ struct PortalAppShellView: View {
                 WorkerProfileView(
                     actor: actor,
                     workerService: workerService,
+                    pushManager: pushManager,
                     onOpenEpisodes: {
                         toastState = nil
                         activeTab = .workerEpisodes
@@ -302,6 +395,7 @@ struct PortalAppShellView: View {
                     },
                     onOpenSalaryAdvances: {
                         toastState = nil
+                        pendingPayrollSubTab = .advances
                         activeTab = .workerPayroll
                     },
                     onOpenReferrals: {
@@ -365,6 +459,7 @@ struct PortalAppShellView: View {
                 PartnerProfileView(
                     actor: actor,
                     partnerService: partnerService,
+                    pushManager: pushManager,
                     onProfileUpdated: { newName in
                         if var updated = currentActor {
                             updated.displayName = newName
@@ -397,11 +492,25 @@ struct PortalAppShellView: View {
         bootstrappingSession = false
     }
 
+    private func consumePendingPushRouteIfReady() {
+        guard !bootstrappingSession,
+              let routeAction = pushManager.consumePendingRouteAction() else {
+            return
+        }
+        if let cid = routeAction.campaignId {
+            activeIncomingCampaignId = cid
+        }
+        deepLinkPath = routeAction.deepLinkPath
+    }
+
     private func consumeDeepLinkIfReady(_ rawPath: String?) {
         guard !bootstrappingSession, let rawPath = rawPath?.nilIfEmpty else { return }
         let extras = PortalRouteGuard.parseDeepLinkExtras(rawPath)
         if let ref = extras.referralCode {
             activeIncomingRefCode = ref
+        }
+        if let cid = extras.campaignId {
+            activeIncomingCampaignId = cid
         }
         if let slug = extras.jobSlug {
             pendingJobSlug = slug
@@ -413,8 +522,16 @@ struct PortalAppShellView: View {
         case .openTab(let target):
             if target == .workerComplaints, let cid = extras.complaintId {
                 pendingComplaintId = cid
+            } else if target == .workerPayroll {
+                pendingPayrollSubTab = extras.payrollSubTab
+                pendingSalaryAdvanceMonth = extras.salaryAdvanceMonth
             }
             activeTab = target
+            if extras.openNotificationsInbox {
+                notificationInboxInitialTab = extras.notificationsTab
+                    ?? (currentActor?.isWorker == true ? .personal : .promo)
+                notificationInboxOpen = true
+            }
         case .denied(let fallback, let message):
             toastState = (message, .warning)
             activeTab = fallback
@@ -446,15 +563,21 @@ struct PortalAppShellView: View {
         currentActor = nil
         pendingPostLoginDeepLink = nil
         pendingComplaintId = nil
+        pendingPayrollSubTab = nil
+        pendingSalaryAdvanceMonth = nil
         activeIncomingRefCode = nil
         workerReferralCode = nil
         workerShareBaseUrl = nil
         sessionEpoch += 1
         accountMenuOpen = false
         changePasswordOpen = false
+        notificationInboxOpen = false
         sessionExpiredNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
         toastState = nil
         activeTab = .login
+        Task {
+            await pushManager.handleLogoutKeepingGuestRegistration()
+        }
     }
 
     @MainActor
@@ -464,15 +587,19 @@ struct PortalAppShellView: View {
             currentActor = nil
             pendingPostLoginDeepLink = nil
             pendingComplaintId = nil
+            pendingPayrollSubTab = nil
+            pendingSalaryAdvanceMonth = nil
             activeIncomingRefCode = nil
             workerReferralCode = nil
             workerShareBaseUrl = nil
             sessionEpoch += 1
             accountMenuOpen = false
             changePasswordOpen = false
+            notificationInboxOpen = false
             sessionExpiredNotice = nil
             toastState = nil
             activeTab = .jobs
+            await pushManager.handleLogoutKeepingGuestRegistration()
         }
     }
 }
@@ -551,7 +678,7 @@ private struct AccountMenuSheet: View {
             return [
                 (.workerAttendance, "Chấm công", "clock.badge.checkmark.fill", "menu_worker_attendance"),
                 (.workerEpisodes, "Lịch sử làm việc", "clock.arrow.circlepath", "menu_worker_history"),
-                (.workerPayroll, "Lịch sử ứng lương", "wallet.pass.fill", "menu_worker_payroll"),
+                (.workerPayroll, "Công – Lương – Ứng lương", "wallet.pass.fill", "menu_worker_payroll"),
                 (.workerReferrals, "Giới thiệu bạn bè", "person.2.fill", "menu_worker_referrals"),
                 (.workerComplaints, WorkerComplaintsCopy.screenTitle, "exclamationmark.bubble.fill", "menu_worker_complaints"),
                 (.workerProfile, "Hồ sơ NLĐ", "person.text.rectangle.fill", "menu_worker_profile")
