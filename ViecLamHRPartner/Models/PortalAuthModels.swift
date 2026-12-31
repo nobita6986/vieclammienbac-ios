@@ -92,7 +92,7 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
         case .login: return "Đăng nhập"
         case .workerAttendance: return "Chấm công"
         case .workerEpisodes: return "Lịch sử"
-        case .workerPayroll: return "Ứng lương"
+        case .workerPayroll: return "Bảng lương"
         case .workerProfile: return "Hồ sơ"
         case .workerComplaints: return "Khiếu nại"
         case .workerReferrals: return "Giới thiệu"
@@ -142,6 +142,20 @@ enum PortalAppTab: String, CaseIterable, Hashable, Identifiable {
     }
 }
 
+enum NotificationInboxTab: String, CaseIterable, Identifiable, Equatable {
+    case promo
+    case personal
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .promo: return "Việc hot & Tin mới"
+        case .personal: return "Của tôi"
+        }
+    }
+}
+
 enum DeepLinkDecision: Equatable {
     case openTab(PortalAppTab)
     case denied(fallbackTab: PortalAppTab, message: String)
@@ -151,8 +165,33 @@ struct PortalDeepLinkExtras: Equatable {
     let jobSlug: String?
     let referralCode: String?
     let complaintId: String?
+    let payrollSubTab: WorkerPayrollSubTab?
+    let salaryAdvanceMonth: String?
+    let campaignId: String?
+    let openNotificationsInbox: Bool
+    let notificationsTab: NotificationInboxTab?
 
-    static let empty = PortalDeepLinkExtras(jobSlug: nil, referralCode: nil, complaintId: nil)
+    init(
+        jobSlug: String? = nil,
+        referralCode: String? = nil,
+        complaintId: String? = nil,
+        payrollSubTab: WorkerPayrollSubTab? = nil,
+        salaryAdvanceMonth: String? = nil,
+        campaignId: String? = nil,
+        openNotificationsInbox: Bool = false,
+        notificationsTab: NotificationInboxTab? = nil
+    ) {
+        self.jobSlug = jobSlug
+        self.referralCode = referralCode
+        self.complaintId = complaintId
+        self.payrollSubTab = payrollSubTab
+        self.salaryAdvanceMonth = salaryAdvanceMonth
+        self.campaignId = campaignId
+        self.openNotificationsInbox = openNotificationsInbox
+        self.notificationsTab = notificationsTab
+    }
+
+    static let empty = PortalDeepLinkExtras()
 }
 
 enum PortalRouteGuard {
@@ -208,8 +247,11 @@ enum PortalRouteGuard {
             clean.removeLast()
         }
 
-        if clean.isEmpty || clean == "/" || clean.hasPrefix("/viec-lam") {
+        if clean.isEmpty || clean == "/" || clean.hasPrefix("/viec-lam") || clean.hasPrefix("/jobs") {
             return .openTab(.jobs)
+        }
+        if clean == "/notifications" {
+            return .openTab(defaultLandingTab(actor))
         }
         if clean == "/gioi-thieu" {
             return .openTab(.intro)
@@ -222,6 +264,18 @@ enum PortalRouteGuard {
         }
 
         if clean.hasPrefix("/worker") {
+            if clean == "/worker/notifications" {
+                if let actor, actor.isWorker {
+                    return .openTab(.jobs)
+                }
+                if actor == nil {
+                    return .denied(fallbackTab: .login, message: "Vui lòng đăng nhập tài khoản NLĐ để xem thông báo cá nhân.")
+                }
+                return .denied(
+                    fallbackTab: defaultLandingTab(actor),
+                    message: "Tài khoản này không có quyền truy cập khu vực NLĐ."
+                )
+            }
             guard let actor else {
                 return .denied(fallbackTab: .login, message: "Vui lòng đăng nhập tài khoản NLĐ để tiếp tục.")
             }
@@ -360,43 +414,90 @@ enum PortalRouteGuard {
 
         var jobSlug: String? = nil
         var complaintId: String? = nil
+        var payrollSubTab: WorkerPayrollSubTab? = nil
+        var salaryAdvanceMonth: String? = nil
+        var openNotificationsInbox = false
+        var notificationsTab: NotificationInboxTab? = nil
 
-        if segments.count >= 2 && segments[0].lowercased() == "viec-lam" {
+        let queryItems = components?.queryItems ?? []
+        let firstSegment = segments.first?.lowercased() ?? ""
+        let secondSegment = segments.count >= 2 ? segments[1].lowercased() : ""
+
+        if segments.count >= 2 && (firstSegment == "viec-lam" || firstSegment == "jobs") {
             let candidateSlug = segments[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if PublicJobsContract.isValidJobSlug(candidateSlug) {
                 jobSlug = candidateSlug
             }
         } else if segments.count >= 3
-                    && segments[0].lowercased() == "worker"
-                    && segments[1].lowercased() == "complaints" {
+                    && firstSegment == "worker"
+                    && secondSegment == "complaints" {
             let candidateId = segments[2].trimmingCharacters(in: .whitespacesAndNewlines)
             let range = NSRange(location: 0, length: candidateId.utf16.count)
             if candidateId != "." && candidateId != ".."
                 && safePathIdRegex.firstMatch(in: candidateId, range: range) != nil {
                 complaintId = candidateId
             }
+        } else if segments.count >= 2 && firstSegment == "worker" && secondSegment == "payroll" {
+            let rawTab = queryItems.first(where: { $0.name.lowercased() == "tab" })?.value
+            payrollSubTab = WorkerPayrollSubTab.fromQueryValue(rawTab) ?? .check
+        } else if segments.count >= 2 && firstSegment == "worker" && secondSegment == "salary-advances" {
+            payrollSubTab = .advances
+            let rawMonth = queryItems.first(where: { $0.name.lowercased() == "month" })?.value
+            salaryAdvanceMonth = WorkerPayrollContract.validAdvanceMonth(fromPeriodCode: rawMonth)
+        } else if firstSegment == "notifications" {
+            openNotificationsInbox = true
+            let rawTab = queryItems.first(where: { $0.name.lowercased() == "tab" })?.value?.lowercased()
+            notificationsTab = (rawTab == "personal" || rawTab == "mine") ? .personal : .promo
+        } else if segments.count >= 2 && firstSegment == "worker" && secondSegment == "notifications" {
+            openNotificationsInbox = true
+            notificationsTab = .personal
         }
 
-        let rawRef = components?.queryItems?.first(where: { $0.name.lowercased() == "ref" })?.value
+        let rawRef = queryItems.first(where: { $0.name.lowercased() == "ref" })?.value
         let refCode = sanitizeIncomingRefCode(rawRef)
+        let rawCampaignId = queryItems.first(where: { $0.name.lowercased() == "campaign_id" })?.value
+        let campaignId = PublicJobsContract.sanitizeCampaignId(rawCampaignId)
 
         return PortalDeepLinkExtras(
             jobSlug: jobSlug,
             referralCode: refCode,
-            complaintId: complaintId
+            complaintId: complaintId,
+            payrollSubTab: payrollSubTab,
+            salaryAdvanceMonth: salaryAdvanceMonth,
+            campaignId: campaignId,
+            openNotificationsInbox: openNotificationsInbox,
+            notificationsTab: notificationsTab
         )
     }
 }
 
 enum PortalAuthContract {
     private static let cccdRegex = try! NSRegularExpression(pattern: "^[0-9]{12}$")
+    private static let workerUidRegex = try! NSRegularExpression(pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{2,47}$")
     private static let partnerCodeRegex = try! NSRegularExpression(pattern: "^[a-z0-9][a-z0-9._-]{0,63}$")
+
+    static let workerIdentifierErrorMessage = "Nhập 12 số CCCD, mã NLĐ (VD: hrp-2026-005362) hoặc username không dấu, không khoảng trắng."
+
+    static func isWorkerCccd(_ value: String) -> Bool {
+        let range = NSRange(location: 0, length: value.utf16.count)
+        return cccdRegex.firstMatch(in: value, range: range) != nil
+    }
 
     static func normalizeWorkerCccd(_ raw: String) -> String? {
         let cleaned = raw.replacingOccurrences(of: "[\\s.-]+", with: "", options: .regularExpression)
-        let range = NSRange(location: 0, length: cleaned.utf16.count)
-        guard cccdRegex.firstMatch(in: cleaned, range: range) != nil else { return nil }
+        guard isWorkerCccd(cleaned) else { return nil }
         return cleaned
+    }
+
+    static func normalizeWorkerIdentifier(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else { return nil }
+        if isWorkerCccd(trimmed) {
+            return trimmed
+        }
+        let range = NSRange(location: 0, length: trimmed.utf16.count)
+        guard workerUidRegex.firstMatch(in: trimmed, range: range) != nil else { return nil }
+        return trimmed.lowercased()
     }
 
     static func isValidPartnerCode(_ raw: String) -> Bool {

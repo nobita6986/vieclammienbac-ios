@@ -6,9 +6,11 @@ struct PublicJobsView: View {
     var pendingDeepLinkSlug: String? = nil
     var onConsumeDeepLinkSlug: (() -> Void)? = nil
     var incomingRefCode: String? = nil
+    var incomingCampaignId: String? = nil
     var workerReferralCode: String? = nil
     var workerShareBaseUrl: String? = nil
     var defaultBaseUrl: String = PortalEnvironment.defaultBaseUrl
+    var onProvinceFilterChanged: ((String?) -> Void)? = nil
     let onSessionExpired: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
@@ -119,8 +121,12 @@ struct PublicJobsView: View {
                 initialQuery: query,
                 facets: facets,
                 onApply: { updated in
+                    let previousProvince = query.provinceCode
                     query = updated
                     query.page = 1
+                    if previousProvince != updated.provinceCode {
+                        onProvinceFilterChanged?(updated.provinceCode)
+                    }
                     triggerReload()
                 }
             )
@@ -154,6 +160,8 @@ struct PublicJobsView: View {
                 service: service,
                 workerActor: workerActor,
                 incomingRefCode: incomingRefCode,
+                incomingCampaignId: incomingCampaignId,
+                portalBaseUrl: defaultBaseUrl,
                 onSessionExpired: onSessionExpired
             )
             .environmentObject(themeStore)

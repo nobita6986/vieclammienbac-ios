@@ -421,6 +421,104 @@ final class WorkerPortalService {
         return try await httpClient.getBytes(path, step: "worker_salary_advance_evidence")
     }
 
+    // MARK: - Worker Workday Check & Payslips
+
+    func fetchWorkdayChecks(periodId: String? = nil) async throws -> WorkerWorkdayCheckList {
+        let path = try WorkerPayrollContract.buildWorkdayCheckPath(periodId: periodId)
+        let json = try await httpClient.getJson(path, step: "worker_workday_check_list")
+        return try WorkerPayrollContract.decodeWorkdayCheckList(from: json)
+    }
+
+    func confirmWorkdayCheck(
+        rowId: String,
+        workerNote: String? = nil
+    ) async throws -> WorkerConfirmWorkdayResult {
+        let payload = try WorkerPayrollContract.buildConfirmWorkdayPayload(
+            rowId: rowId,
+            workerNote: workerNote
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/workday-check/confirm",
+            bodyJson: payload,
+            allowEmptySuccess: false,
+            step: "worker_workday_check_confirm"
+        )
+        return try WorkerPayrollContract.decodeConfirmWorkdayResult(from: json)
+    }
+
+    func createWorkdayDispute(
+        entryId: String,
+        periodId: String,
+        reasonCode: WorkerWorkdayDisputeReasonCode,
+        reasonText: String,
+        expectedWorkdays: Double? = nil,
+        note: String? = nil,
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ) async throws -> WorkerWorkdayDisputeCreateResult {
+        let payload = try WorkerPayrollContract.buildWorkdayDisputePayload(
+            entryId: entryId,
+            periodId: periodId,
+            reasonCode: reasonCode,
+            reasonText: reasonText,
+            expectedWorkdays: expectedWorkdays,
+            note: note,
+            idempotencyKey: idempotencyKey
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/disputes",
+            bodyJson: payload,
+            extraHeaders: ["Idempotency-Key": idempotencyKey],
+            allowEmptySuccess: false,
+            step: "worker_workday_dispute_create"
+        )
+        return try WorkerPayrollContract.parseWorkdayDisputeCreateEnvelope(json)
+    }
+
+    func fetchPayslips(periodId: String? = nil) async throws -> WorkerPayslipList {
+        let path = try WorkerPayrollContract.buildPayslipsPath(periodId: periodId)
+        let json = try await httpClient.getJson(path, step: "worker_payslips_list")
+        return try WorkerPayrollContract.decodePayslipList(from: json)
+    }
+
+    func confirmPayslip(
+        rowId: String,
+        workerNote: String? = nil
+    ) async throws -> WorkerConfirmPayslipResult {
+        let safeRowId = try sanitizePathId(rowId, errorCode: "WORKDAY_PAYSLIP_ROW_NOT_FOUND")
+        let payload = try WorkerPayrollContract.buildConfirmPayslipPayload(
+            action: "CONFIRM",
+            workerNote: workerNote
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/payslips/\(safeRowId)/confirm",
+            bodyJson: payload,
+            allowEmptySuccess: false,
+            step: "worker_payslip_confirm"
+        )
+        return try WorkerPayrollContract.decodeConfirmPayslipResult(from: json)
+    }
+
+    func disputePayslip(
+        rowId: String,
+        reasonText: String,
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ) async throws -> WorkerConfirmPayslipResult {
+        let safeRowId = try sanitizePathId(rowId, errorCode: "WORKDAY_PAYSLIP_ROW_NOT_FOUND")
+        let payload = try WorkerPayrollContract.buildConfirmPayslipPayload(
+            action: "DISPUTE",
+            reasonText: reasonText,
+            idempotencyKey: idempotencyKey
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/worker/payslips/\(safeRowId)/confirm",
+            bodyJson: payload,
+            extraHeaders: ["Idempotency-Key": idempotencyKey],
+            allowEmptySuccess: false,
+            step: "worker_payslip_dispute"
+        )
+        return try WorkerPayrollContract.decodeConfirmPayslipResult(from: json)
+    }
+
     private func sanitizePathId(_ raw: String, errorCode: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let valid = !trimmed.isEmpty

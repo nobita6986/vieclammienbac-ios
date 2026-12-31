@@ -3,6 +3,7 @@ import SwiftUI
 struct PartnerProfileView: View {
     let actor: PortalActor
     let partnerService: PartnerPortalService
+    @ObservedObject var pushManager: VlmbPushNotificationManager = .shared
     let onProfileUpdated: (String) -> Void
     let onOpenChangePassword: () -> Void
     let onSessionExpired: () -> Void
@@ -150,6 +151,17 @@ struct PartnerProfileView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .hrpCardSurface()
                 .accessibilityIdentifier("account_theme_section")
+
+                PushNotificationSettingsCard(
+                    pushManager: pushManager,
+                    idPrefix: "partner_profile_push"
+                )
+
+                PortalLegalLinksCard(
+                    title: "Pháp lý & Bảo mật",
+                    baseUrl: PortalEnvironment.defaultBaseUrl,
+                    idPrefix: "partner_profile_legal"
+                )
 
                 Button {
                     HapticsManager.warning()

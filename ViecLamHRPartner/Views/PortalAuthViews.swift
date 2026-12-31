@@ -49,7 +49,7 @@ struct PortalLoginView: View {
                             Text("Đăng nhập Việc làm HRPartner")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(SemanticColors.textPrimary)
-                            Text("Dành cho Người lao động (CCCD) và Đối tác Vendor / CTV")
+                            Text("Dành cho Người lao động (CCCD / Mã NLĐ / Username) và Đối tác Vendor / CTV")
                                 .font(.caption)
                                 .foregroundStyle(SemanticColors.textSecondary)
                         }
@@ -104,15 +104,15 @@ struct PortalLoginView: View {
                     .accessibilityIdentifier("login_mode_toggle")
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(loginMode == .worker ? "Số CCCD (12 chữ số)" : "Mã Vendor / CTV")
+                        Text(loginMode == .worker ? "CCCD, mã NLĐ hoặc username" : "Mã Vendor / CTV")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(SemanticColors.textSecondary)
 
                         TextField(
-                            loginMode == .worker ? "VD: 036198001234" : "VD: dhr.vd hoặc ctv_01",
+                            loginMode == .worker ? "VD: 036198001234, hrp-2026-005362 hoặc an.nguyen" : "VD: dhr.vd hoặc ctv_01",
                             text: $identifier
                         )
-                        .keyboardType(loginMode == .worker ? .numberPad : .asciiCapable)
+                        .keyboardType(.asciiCapable)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                         .disabled(busy)
@@ -123,13 +123,7 @@ struct PortalLoginView: View {
                             RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
                                 .stroke(identifierError != nil ? SemanticColors.dangerBorder : SemanticColors.borderSubtle, lineWidth: 0.8)
                         )
-                        .onChange(of: identifier) { newValue in
-                            if loginMode == .worker {
-                                let filtered = String(newValue.filter { $0.isNumber || $0 == "." || $0 == "-" || $0 == " " }.prefix(16))
-                                if filtered != newValue {
-                                    identifier = filtered
-                                }
-                            }
+                        .onChange(of: identifier) { _ in
                             identifierError = nil
                         }
                         .accessibilityIdentifier("login_identifier_input")
@@ -138,6 +132,10 @@ struct PortalLoginView: View {
                             Text(identifierError)
                                 .font(.caption)
                                 .foregroundStyle(SemanticColors.dangerText)
+                        } else if loginMode == .worker {
+                            Text("Hỗ trợ đăng nhập bằng 12 số CCCD, mã NLĐ hoặc username (không dấu, không khoảng trắng).")
+                                .font(.caption)
+                                .foregroundStyle(SemanticColors.textMuted)
                         }
                     }
 
@@ -233,6 +231,12 @@ struct PortalLoginView: View {
                 }
                 .padding(16)
                 .hrpCardSurface(cornerRadius: HrpDesignTokens.radiusHero)
+
+                PortalLegalLinksCard(
+                    title: "Pháp lý & Bảo mật",
+                    baseUrl: PortalEnvironment.defaultBaseUrl,
+                    idPrefix: "login_legal"
+                )
             }
             .padding(16)
         }
@@ -248,8 +252,8 @@ struct PortalLoginView: View {
         serverError = nil
 
         if loginMode == .worker {
-            guard let cccd = PortalAuthContract.normalizeWorkerCccd(identifier) else {
-                identifierError = "Số CCCD phải gồm đúng 12 chữ số (giữ nguyên số 0 ở đầu)."
+            guard let normalizedIdentifier = PortalAuthContract.normalizeWorkerIdentifier(identifier) else {
+                identifierError = PortalAuthContract.workerIdentifierErrorMessage
                 HapticsManager.warning()
                 return
             }
@@ -262,7 +266,7 @@ struct PortalLoginView: View {
             Task {
                 defer { busy = false }
                 do {
-                    let actor = try await authService.loginWorker(rawCccd: cccd, password: password)
+                    let actor = try await authService.loginWorker(rawIdentifier: normalizedIdentifier, password: password)
                     HapticsManager.success()
                     onLoginSuccess(actor)
                 } catch let err as PortalApiError {

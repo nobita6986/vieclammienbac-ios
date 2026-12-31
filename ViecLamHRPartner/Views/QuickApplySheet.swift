@@ -5,6 +5,8 @@ struct QuickApplySheet: View {
     let service: PublicJobsService
     let workerActor: PortalActor?
     var incomingRefCode: String? = nil
+    var incomingCampaignId: String? = nil
+    var portalBaseUrl: String = PortalEnvironment.defaultBaseUrl
     let onSessionExpired: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -190,45 +192,45 @@ struct QuickApplySheet: View {
             .navigationTitle(isWorkerMode ? "Xác nhận ứng tuyển" : "Ứng tuyển nhanh")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 10) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("Đóng")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(SemanticColors.textPrimary)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 48)
-                            .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
-                                    .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
-                            )
-                    }
-                    .disabled(submitting)
-                    .accessibilityIdentifier("quick_apply_close_button")
-
-                    Button {
-                        submit()
-                    } label: {
-                        HStack(spacing: 8) {
-                            if submitting { ProgressView().tint(.white) }
-                            Text(
-                                submitting
-                                    ? "Đang gửi…"
-                                    : (isWorkerMode ? "Xác nhận ứng tuyển" : "Xác nhận ứng tuyển")
-                            )
-                            .font(.subheadline.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                VStack(spacing: 8) {
+                    HStack(spacing: 10) {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text("Đóng")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SemanticColors.textPrimary)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 48)
+                                .background(SemanticColors.surfaceMuted, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                        .stroke(SemanticColors.borderSubtle, lineWidth: 0.8)
+                                )
                         }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        .disabled(submitting)
+                        .accessibilityIdentifier("quick_apply_close_button")
+
+                        Button {
+                            submit()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if submitting { ProgressView().tint(.white) }
+                                Text(submitting ? "Đang gửi…" : "Gửi đơn ứng tuyển")
+                                    .font(.subheadline.weight(.bold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        }
+                        .buttonStyle(HrpPressableButtonStyle())
+                        .disabled(submitting)
+                        .accessibilityIdentifier("quick_apply_submit_button")
                     }
-                    .buttonStyle(HrpPressableButtonStyle())
-                    .disabled(submitting)
-                    .accessibilityIdentifier("quick_apply_submit_button")
+
+                    QuickApplyPrivacyConsentNotice(baseUrl: portalBaseUrl)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -246,7 +248,8 @@ struct QuickApplySheet: View {
         let normName = isWorkerMode ? "worker" : (PublicJobsContract.normalizeApplicantName(nameInput) ?? "")
         let normPhone = PublicJobsContract.normalizeVietnamPhone(phoneInput) ?? ""
         let normRef = incomingRefCode?.nilIfEmpty ?? ""
-        return "\(target.publicSlug)|\(normName)|\(normPhone)|\(normRef)"
+        let normCampaign = PublicJobsContract.sanitizeCampaignId(incomingCampaignId) ?? ""
+        return "\(target.publicSlug)|\(normName)|\(normPhone)|\(normRef)|\(normCampaign)"
     }
 
     private func invalidateResultIfFingerprintChanged() {
@@ -287,7 +290,8 @@ struct QuickApplySheet: View {
                         slug: target.publicSlug,
                         supplementalPhone: supplemental,
                         idempotencyKey: keyForReq,
-                        refCode: incomingRefCode
+                        refCode: incomingRefCode,
+                        campaignId: incomingCampaignId
                     )
                     submitResult = result
                     lastCompletedFingerprint = fp
@@ -341,7 +345,8 @@ struct QuickApplySheet: View {
                     applicantName: validName,
                     applicantPhone: validPhone,
                     idempotencyKey: keyForReq,
-                    refCode: incomingRefCode
+                    refCode: incomingRefCode,
+                    campaignId: incomingCampaignId
                 )
                 submitResult = result
                 lastCompletedFingerprint = fp

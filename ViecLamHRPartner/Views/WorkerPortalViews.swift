@@ -17,6 +17,7 @@ enum WorkerProfileSection: String, CaseIterable, Identifiable {
 struct WorkerProfileView: View {
     let actor: PortalActor
     let workerService: WorkerPortalService
+    @ObservedObject var pushManager: VlmbPushNotificationManager
     var onOpenEpisodes: () -> Void = {}
     var onOpenAttendance: () -> Void = {}
     var onOpenSalaryAdvances: () -> Void = {}
@@ -37,6 +38,7 @@ struct WorkerProfileView: View {
     init(
         actor: PortalActor,
         workerService: WorkerPortalService,
+        pushManager: VlmbPushNotificationManager = .shared,
         onOpenEpisodes: @escaping () -> Void = {},
         onOpenAttendance: @escaping () -> Void = {},
         onOpenSalaryAdvances: @escaping () -> Void = {},
@@ -48,6 +50,7 @@ struct WorkerProfileView: View {
     ) {
         self.actor = actor
         self.workerService = workerService
+        self._pushManager = ObservedObject(wrappedValue: pushManager)
         self.onOpenEpisodes = onOpenEpisodes
         self.onOpenAttendance = onOpenAttendance
         self.onOpenSalaryAdvances = onOpenSalaryAdvances
@@ -262,10 +265,10 @@ struct WorkerProfileView: View {
                                 .frame(width: 34, height: 34)
                                 .background(SemanticColors.successBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusXS, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Lịch sử ứng lương")
+                                Text("Công – Lương – Ứng lương")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(SemanticColors.textPrimary)
-                                Text("Xem các phiếu ứng lương và ảnh chứng từ đã chi")
+                                Text("Check công, phiếu lương và lịch sử ứng lương kèm chứng từ")
                                     .font(.caption)
                                     .foregroundStyle(SemanticColors.textSecondary)
                             }
@@ -369,9 +372,20 @@ struct WorkerProfileView: View {
                 .buttonStyle(HrpPressableButtonStyle())
                 .accessibilityIdentifier("worker_change_password_button")
 
+                PushNotificationSettingsCard(
+                    pushManager: pushManager,
+                    idPrefix: "worker_profile_push"
+                )
+
                 HrpContactChannelsCard(
                     title: "Liên hệ hỗ trợ HRPartner",
                     idPrefix: "worker_profile_contact"
+                )
+
+                PortalLegalLinksCard(
+                    title: "Pháp lý & Bảo mật",
+                    baseUrl: PortalEnvironment.defaultBaseUrl,
+                    idPrefix: "worker_profile_legal"
                 )
 
                 VStack(alignment: .leading, spacing: 10) {

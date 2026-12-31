@@ -11,12 +11,12 @@ final class PortalAuthService {
         httpClient.cookieStore.hasCookies(forBaseUrl: httpClient.normalizedBaseUrl)
     }
 
-    func loginWorker(rawCccd: String, password: String) async throws -> PortalActor {
-        guard let cccd = PortalAuthContract.normalizeWorkerCccd(rawCccd) else {
+    func loginWorker(rawIdentifier: String, password: String) async throws -> PortalActor {
+        guard let normalizedIdentifier = PortalAuthContract.normalizeWorkerIdentifier(rawIdentifier) else {
             throw PortalApiError(
                 statusCode: 400,
-                backendCode: "WORKER_CCCD_INVALID",
-                message: "Số CCCD phải gồm đúng 12 chữ số (giữ nguyên số 0 ở đầu)."
+                backendCode: "WORKER_IDENTIFIER_INVALID",
+                message: PortalAuthContract.workerIdentifierErrorMessage
             )
         }
         guard !password.isEmpty else {
@@ -27,21 +27,30 @@ final class PortalAuthService {
             )
         }
         let payload: [String: Any] = [
-            "email": cccd,
+            "email": normalizedIdentifier,
             "password": password,
             "login_mode": "worker"
         ]
         let (_, json) = try await httpClient.postJson("/api/auth/login", bodyJson: payload, step: "auth_login_worker")
         var actor = try PortalAuthContract.parseActorEnvelope(json)
         if var worker = actor.workerAccount {
-            let resolvedPlain = worker.cccdPlain ?? cccd
-            httpClient.cookieStore.saveWorkerCccd(
+            let resolvedPlain = worker.cccdPlain?.nilIfEmpty
+                ?? (PortalAuthContract.isWorkerCccd(normalizedIdentifier) ? normalizedIdentifier : nil)
+            if let resolvedPlain {
+                httpClient.cookieStore.saveWorkerCccd(
+                    baseUrlOrHost: httpClient.normalizedBaseUrl,
+                    appUserId: actor.appUserId,
+                    cccdLast4: worker.cccdLast4,
+                    cccdPlain: resolvedPlain
+                )
+                worker.cccdPlain = resolvedPlain
+            } else if let cached = httpClient.cookieStore.loadWorkerCccd(
                 baseUrlOrHost: httpClient.normalizedBaseUrl,
                 appUserId: actor.appUserId,
-                cccdLast4: worker.cccdLast4,
-                cccdPlain: resolvedPlain
-            )
-            worker.cccdPlain = resolvedPlain
+                cccdLast4: worker.cccdLast4
+            ) {
+                worker.cccdPlain = cached
+            }
             actor.workerAccount = worker
         }
         return actor

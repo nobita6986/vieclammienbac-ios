@@ -204,6 +204,16 @@ struct PortalApiError: Error, Equatable {
             message = "Bạn đã giới thiệu số điện thoại này trong vòng 30 ngày gần đây."
         case code == "WORKER_REFERRAL_INVALID_INPUT":
             message = backendMessage ?? "Thông tin giới thiệu chưa hợp lệ. Vui lòng kiểm tra lại họ tên và số điện thoại."
+        case code == "WORKDAY_ROW_NOT_FOUND":
+            message = "Không tìm thấy dòng bảng công tương ứng."
+        case code == "WORKDAY_ROW_DISPUTED":
+            message = "Dòng bảng công này đang có phiếu báo sai công nên chưa thể xác nhận."
+        case code == "WORKDAY_CHECK_FINALIZED":
+            message = "Bảng công kỳ này đã được kế toán chốt nên không thể thao tác thêm."
+        case code == "WORKDAY_PAYSLIP_ROW_NOT_FOUND":
+            message = "Không tìm thấy phiếu lương tương ứng."
+        case code == "WORKDAY_PAYSLIP_ROW_DISPUTED":
+            message = "Phiếu lương này đang được báo sai lương nên chưa thể xác nhận."
         case code == "WORKER_ATTENDANCE_PHOTO_METADATA_INVALID" || code == "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID":
             message = "Ảnh chụp chấm công không hợp lệ. Vui lòng chụp lại ảnh."
         case statusCode == 413:
@@ -363,6 +373,58 @@ final class PortalHttpClient {
         req.httpBody = try JSONSerialization.data(withJSONObject: bodyJson)
         let (status, data) = try await executeData(request: req, step: step)
         return try parseJsonObject(data: data, statusCode: status)
+    }
+
+    func putJson(
+        _ path: String,
+        bodyJson: [String: Any],
+        extraHeaders: [String: String] = [:],
+        allowEmptySuccess: Bool = true,
+        step: String = "http_put"
+    ) async throws -> (Int, [String: Any]) {
+        let url = try resolveUrl(path)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        for (k, v) in extraHeaders {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: bodyJson)
+        let (status, data) = try await executeData(request: req, step: step)
+        if data.isEmpty && allowEmptySuccess {
+            return (status, ["ok": true])
+        }
+        let parsed = try parseJsonObject(data: data, statusCode: status)
+        return (status, parsed)
+    }
+
+    func deleteJson(
+        _ pathWithQuery: String,
+        bodyJson: [String: Any]? = nil,
+        extraHeaders: [String: String] = [:],
+        allowEmptySuccess: Bool = true,
+        step: String = "http_delete"
+    ) async throws -> (Int, [String: Any]) {
+        let url = try resolveUrl(pathWithQuery)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        req.httpMethod = "DELETE"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        for (k, v) in extraHeaders {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if let bodyJson {
+            req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: bodyJson)
+        }
+        let (status, data) = try await executeData(request: req, step: step)
+        if data.isEmpty && allowEmptySuccess {
+            return (status, ["ok": true])
+        }
+        let parsed = try parseJsonObject(data: data, statusCode: status)
+        return (status, parsed)
     }
 
     func postMultipart(
