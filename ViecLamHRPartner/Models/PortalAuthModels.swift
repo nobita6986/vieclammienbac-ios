@@ -473,13 +473,31 @@ enum PortalRouteGuard {
 
 enum PortalAuthContract {
     private static let cccdRegex = try! NSRegularExpression(pattern: "^[0-9]{12}$")
+    private static let workerUidRegex = try! NSRegularExpression(pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{2,47}$")
     private static let partnerCodeRegex = try! NSRegularExpression(pattern: "^[a-z0-9][a-z0-9._-]{0,63}$")
+
+    static let workerIdentifierErrorMessage = "Nhập 12 số CCCD, mã NLĐ (VD: hrp-2026-005362) hoặc username không dấu, không khoảng trắng."
+
+    static func isWorkerCccd(_ value: String) -> Bool {
+        let range = NSRange(location: 0, length: value.utf16.count)
+        return cccdRegex.firstMatch(in: value, range: range) != nil
+    }
 
     static func normalizeWorkerCccd(_ raw: String) -> String? {
         let cleaned = raw.replacingOccurrences(of: "[\\s.-]+", with: "", options: .regularExpression)
-        let range = NSRange(location: 0, length: cleaned.utf16.count)
-        guard cccdRegex.firstMatch(in: cleaned, range: range) != nil else { return nil }
+        guard isWorkerCccd(cleaned) else { return nil }
         return cleaned
+    }
+
+    static func normalizeWorkerIdentifier(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else { return nil }
+        if isWorkerCccd(trimmed) {
+            return trimmed
+        }
+        let range = NSRange(location: 0, length: trimmed.utf16.count)
+        guard workerUidRegex.firstMatch(in: trimmed, range: range) != nil else { return nil }
+        return trimmed.lowercased()
     }
 
     static func isValidPartnerCode(_ raw: String) -> Bool {

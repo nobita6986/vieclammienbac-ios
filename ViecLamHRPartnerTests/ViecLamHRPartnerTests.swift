@@ -194,7 +194,7 @@ final class ViecLamHRPartnerTests: XCTestCase {
 
         let client = makeMockClient(baseUrl: "https://x-ai.click")
         let auth = PortalAuthService(httpClient: client)
-        let actor = try await auth.loginWorker(rawCccd: "036198001234", password: "Password123")
+        let actor = try await auth.loginWorker(rawIdentifier: "036198001234", password: "Password123")
 
         XCTAssertTrue(actor.isWorker)
         XCTAssertEqual(actor.workerAccount?.cccdDisplay, "036198001234")
@@ -4954,5 +4954,78 @@ final class ViecLamHRPartnerTests: XCTestCase {
             $0.method == "PUT" && $0.url.path == "/api/public/jobs/push-devices"
         }.count
         XCTAssertEqual(putCountAfterLogout, putCountBeforeLogout + 1)
+    }
+
+    // 47. Worker login supports 12-digit CCCD, Mã NLĐ (lowercased), and custom UID username while rejecting spaces/diacritics
+    func testWorkerLoginSupportsCccdEmployeeCodeAndCustomUidUsername() async throws {
+        // Contract validation unit checks
+        XCTAssertEqual(PortalAuthContract.normalizeWorkerIdentifier("  036198001234  "), "036198001234")
+        XCTAssertEqual(PortalAuthContract.normalizeWorkerIdentifier("  HRP-2026-005362  "), "hrp-2026-005362")
+        XCTAssertEqual(PortalAuthContract.normalizeWorkerIdentifier("an.nguyen"), "an.nguyen")
+        XCTAssertEqual(PortalAuthContract.normalizeWorkerIdentifier("An.Nguyen_01"), "an.nguyen_01")
+
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier(""))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier("   "))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier("an nguyen"))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier("0361 9800 1234"))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier("nguyễn.an"))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier("đức.trần"))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier("an@nguyen"))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier(".an.nguyen"))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier("ab"))
+        XCTAssertNil(PortalAuthContract.normalizeWorkerIdentifier(String(repeating: "a", count: 49)))
+
+        MockURLProtocol.handler = { _ in
+            let body: [String: Any] = [
+                "ok": true,
+                "actor": [
+                    "app_user_id": "22222222-2222-4222-8222-222222222222",
+                    "display_name": "Nguyễn Văn An",
+                    "worker_account": [
+                        "cccd_masked": "********1234",
+                        "cccd_last4": "1234",
+                        "account_state": "ACTIVE",
+                        "must_change_password": false,
+                        "verified_episode_count": 1
+                    ]
+                ]
+            ]
+            return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+        }
+
+        // 1. Mã NLĐ (uppercase input normalized to lowercase before POST /api/auth/login)
+        let client1 = makeMockClient(baseUrl: "https://x-ai.click")
+        let auth1 = PortalAuthService(httpClient: client1)
+        let empActor = try await auth1.loginWorker(rawIdentifier: "  HRP-2026-005362  ", password: "Password123")
+        XCTAssertTrue(empActor.isWorker)
+        XCTAssertEqual(empActor.workerAccount?.cccdDisplay, "********1234", "Employee code login must not overwrite cccdPlain")
+        let empReq = try XCTUnwrap(MockURLProtocol.capturedRequests.last)
+        let empBody = try XCTUnwrap(empReq.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(empBody["email"] as? String, "hrp-2026-005362")
+        XCTAssertEqual(empBody["login_mode"] as? String, "worker")
+
+        // 2. Custom UID username (an.nguyen)
+        let client2 = makeMockClient(baseUrl: "https://x-ai.click")
+        let auth2 = PortalAuthService(httpClient: client2)
+        let uidActor = try await auth2.loginWorker(rawIdentifier: "an.nguyen", password: "Password123")
+        XCTAssertTrue(uidActor.isWorker)
+        XCTAssertEqual(uidActor.workerAccount?.cccdDisplay, "********1234", "Username login must not overwrite cccdPlain")
+        let uidReq = try XCTUnwrap(MockURLProtocol.capturedRequests.last)
+        let uidBody = try XCTUnwrap(uidReq.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(uidBody["email"] as? String, "an.nguyen")
+        XCTAssertEqual(uidBody["login_mode"] as? String, "worker")
+
+        // 3. Reject spaces and Vietnamese diacritics client-side without hitting network
+        let requestCountBeforeInvalid = MockURLProtocol.capturedRequests.count
+        for invalidInput in ["an nguyen", "nguyễn.an", "0361 9800 1234", "ăn_nguyễn"] {
+            do {
+                _ = try await auth2.loginWorker(rawIdentifier: invalidInput, password: "Password123")
+                XCTFail("Expected invalid worker identifier error for '\(invalidInput)'")
+            } catch let err as PortalApiError {
+                XCTAssertEqual(err.statusCode, 400)
+                XCTAssertEqual(err.message, PortalAuthContract.workerIdentifierErrorMessage)
+            }
+        }
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, requestCountBeforeInvalid)
     }
 }
