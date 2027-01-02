@@ -19,6 +19,7 @@ struct PortalLoginView: View {
     let sessionExpiredNotice: String?
     let onLoginSuccess: (PortalActor) -> Void
     let onBrowseJobs: () -> Void
+    var onRegisterSuccess: ((WorkerRegistrationResponse) -> Void)? = nil
 
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var loginMode: PortalLoginMode = .worker
@@ -28,6 +29,7 @@ struct PortalLoginView: View {
     @State private var identifierError: String? = nil
     @State private var serverError: String? = nil
     @State private var busy: Bool = false
+    @State private var showRegisterSheet: Bool = false
 
     var body: some View {
         ScrollView {
@@ -49,7 +51,7 @@ struct PortalLoginView: View {
                             Text("Đăng nhập Việc làm HRPartner")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(SemanticColors.textPrimary)
-                            Text("Dành cho Người lao động (CCCD / Mã NLĐ / Username) và Đối tác Vendor / CTV")
+                            Text("Dành cho Người lao động (CCCD / SĐT / Mã NLĐ / Username) và Đối tác Vendor / CTV")
                                 .font(.caption)
                                 .foregroundStyle(SemanticColors.textSecondary)
                         }
@@ -104,12 +106,12 @@ struct PortalLoginView: View {
                     .accessibilityIdentifier("login_mode_toggle")
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(loginMode == .worker ? "CCCD, mã NLĐ hoặc username" : "Mã Vendor / CTV")
+                        Text(loginMode == .worker ? "CCCD, SĐT, mã NLĐ hoặc username" : "Mã Vendor / CTV")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(SemanticColors.textSecondary)
 
                         TextField(
-                            loginMode == .worker ? "VD: 036198001234, hrp-2026-005362 hoặc an.nguyen" : "VD: dhr.vd hoặc ctv_01",
+                            loginMode == .worker ? "VD: 036198001234, 0912345678, NLD-... hoặc an.nguyen" : "VD: dhr.vd hoặc ctv_01",
                             text: $identifier
                         )
                         .keyboardType(.asciiCapable)
@@ -133,7 +135,7 @@ struct PortalLoginView: View {
                                 .font(.caption)
                                 .foregroundStyle(SemanticColors.dangerText)
                         } else if loginMode == .worker {
-                            Text("Hỗ trợ đăng nhập bằng 12 số CCCD, mã NLĐ hoặc username (không dấu, không khoảng trắng).")
+                            Text("Hỗ trợ đăng nhập bằng 12 số CCCD, SĐT 10 số, mã NLĐ hoặc username.")
                                 .font(.caption)
                                 .foregroundStyle(SemanticColors.textMuted)
                         }
@@ -215,6 +217,34 @@ struct PortalLoginView: View {
                     .disabled(busy)
                     .accessibilityIdentifier("login_submit_button")
 
+                    if loginMode == .worker {
+                        Button {
+                            HapticsManager.lightImpact()
+                            showRegisterSheet = true
+                        } label: {
+                            (
+                                Text("Chưa có tài khoản? ")
+                                    .foregroundColor(SemanticColors.textSecondary)
+                                + Text("Đăng ký ngay")
+                                    .foregroundColor(themeStore.palette.primary)
+                                    .fontWeight(.bold)
+                            )
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(
+                                themeStore.palette.primaryLight.opacity(0.5),
+                                in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                    .stroke(themeStore.palette.primary.opacity(0.25), lineWidth: 0.8)
+                            )
+                        }
+                        .buttonStyle(HrpPressableButtonStyle())
+                        .disabled(busy)
+                        .accessibilityIdentifier("login_open_register_button")
+                    }
+
                     Button {
                         HapticsManager.lightImpact()
                         onBrowseJobs()
@@ -243,6 +273,19 @@ struct PortalLoginView: View {
         .background(themeStore.palette.background)
         .scrollDismissesKeyboard(.interactively)
         .dismissKeyboardOnTapOutside()
+        .sheet(isPresented: $showRegisterSheet) {
+            WorkerRegisterSheet(
+                authService: authService,
+                onSuccess: { registration in
+                    if let onRegisterSuccess {
+                        onRegisterSuccess(registration)
+                    } else {
+                        onLoginSuccess(registration.actor)
+                    }
+                }
+            )
+            .environmentObject(themeStore)
+        }
         .accessibilityIdentifier("portal_login_screen")
     }
 
@@ -456,6 +499,274 @@ struct ChangePasswordSheet: View {
             } catch {
                 HapticsManager.error()
                 errorMessage = "Không thể đổi mật khẩu lúc này. Vui lòng thử lại."
+            }
+        }
+    }
+}
+
+struct WorkerRegisterSheet: View {
+    let authService: PortalAuthService
+    let onSuccess: (WorkerRegistrationResponse) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    @State private var displayName: String = ""
+    @State private var phone: String = ""
+    @State private var username: String = ""
+    @State private var password: String = ""
+    @State private var confirmPassword: String = ""
+    @State private var cccd: String = ""
+    @State private var showPassword: Bool = false
+    @State private var showConfirmPassword: Bool = false
+    @State private var busy: Bool = false
+
+    @State private var errorField: String? = nil
+    @State private var errorMessage: String? = nil
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Tạo tài khoản Người lao động để nhận mã giới thiệu bạn bè và theo dõi hồ sơ ngay trên ứng dụng.")
+                        .font(.caption)
+                        .foregroundStyle(SemanticColors.textSecondary)
+
+                    textFieldRow(
+                        label: "Họ và tên *",
+                        placeholder: "VD: Nguyễn Văn An",
+                        text: $displayName,
+                        fieldKey: "display_name",
+                        keyboard: .default,
+                        autocap: .words,
+                        id: "register_display_name_input"
+                    )
+
+                    textFieldRow(
+                        label: "Số điện thoại (10 số) *",
+                        placeholder: "VD: 0912345678",
+                        text: $phone,
+                        fieldKey: "phone",
+                        keyboard: .phonePad,
+                        autocap: .never,
+                        id: "register_phone_input"
+                    )
+
+                    textFieldRow(
+                        label: "Username (chữ thường, số, . _ -) *",
+                        placeholder: "VD: an.nguyen",
+                        text: $username,
+                        fieldKey: "username",
+                        keyboard: .asciiCapable,
+                        autocap: .never,
+                        id: "register_username_input"
+                    )
+
+                    passwordFieldRow(
+                        label: "Mật khẩu (≥ 8 ký tự) *",
+                        placeholder: "Tối thiểu 8 ký tự",
+                        text: $password,
+                        isRevealed: $showPassword,
+                        fieldKey: "password",
+                        id: "register_password_input"
+                    )
+
+                    passwordFieldRow(
+                        label: "Nhập lại mật khẩu *",
+                        placeholder: "Nhập lại mật khẩu",
+                        text: $confirmPassword,
+                        isRevealed: $showConfirmPassword,
+                        fieldKey: "confirm_password",
+                        id: "register_confirm_password_input"
+                    )
+
+                    textFieldRow(
+                        label: "Số CCCD 12 số (tùy chọn)",
+                        placeholder: "Để trống nếu chưa muốn cung cấp",
+                        text: $cccd,
+                        fieldKey: "cccd",
+                        keyboard: .numberPad,
+                        autocap: .never,
+                        id: "register_cccd_input"
+                    )
+
+                    if let errorMessage {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(SemanticColors.dangerText)
+                            Text(errorMessage)
+                                .font(.caption)
+                                .foregroundStyle(SemanticColors.dangerText)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SemanticColors.dangerBg, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                                .stroke(SemanticColors.dangerBorder, lineWidth: 0.8)
+                        )
+                        .accessibilityIdentifier("register_error_box")
+                    }
+
+                    Button {
+                        submit()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().tint(.white) }
+                            Text(busy ? "Đang đăng ký…" : "Đăng ký")
+                                .font(.subheadline.weight(.bold))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(themeStore.palette.primary, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                    }
+                    .buttonStyle(HrpPressableButtonStyle())
+                    .disabled(busy)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("register_submit_button")
+
+                    WorkerRegisterPrivacyConsentNotice(baseUrl: PortalEnvironment.defaultBaseUrl)
+                }
+                .padding(16)
+            }
+            .background(themeStore.palette.background)
+            .scrollDismissesKeyboard(.interactively)
+            .dismissKeyboardOnTapOutside()
+            .navigationTitle("Đăng ký tài khoản NLĐ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                        .disabled(busy)
+                }
+            }
+        }
+        .hrpSheetPresentation(detents: [.large])
+        .accessibilityIdentifier("worker_register_sheet")
+    }
+
+    private func textFieldRow(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        fieldKey: String,
+        keyboard: UIKeyboardType,
+        autocap: TextInputAutocapitalization,
+        id: String
+    ) -> some View {
+        let isHighlighted = errorField == fieldKey
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SemanticColors.textSecondary)
+            TextField(placeholder, text: text)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(autocap)
+                .autocorrectionDisabled(true)
+                .disabled(busy)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 46)
+                .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                        .stroke(isHighlighted ? SemanticColors.dangerBorder : SemanticColors.borderSubtle, lineWidth: isHighlighted ? 1.2 : 0.8)
+                )
+                .onChange(of: text.wrappedValue) { _ in
+                    if errorField == fieldKey {
+                        errorField = nil
+                        errorMessage = nil
+                    }
+                }
+                .accessibilityIdentifier(id)
+        }
+    }
+
+    private func passwordFieldRow(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        isRevealed: Binding<Bool>,
+        fieldKey: String,
+        id: String
+    ) -> some View {
+        let isHighlighted = errorField == fieldKey
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(SemanticColors.textSecondary)
+            HStack(spacing: 8) {
+                Group {
+                    if isRevealed.wrappedValue {
+                        TextField(placeholder, text: text)
+                    } else {
+                        SecureField(placeholder, text: text)
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .disabled(busy)
+                .accessibilityIdentifier(id)
+
+                Button {
+                    isRevealed.wrappedValue.toggle()
+                } label: {
+                    Image(systemName: isRevealed.wrappedValue ? "eye.slash" : "eye")
+                        .foregroundStyle(SemanticColors.textMuted)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(isRevealed.wrappedValue ? "Ẩn mật khẩu" : "Hiện mật khẩu")
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 2)
+            .frame(minHeight: 46)
+            .background(SemanticColors.surface, in: RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: HrpDesignTokens.radiusMD, style: .continuous)
+                    .stroke(isHighlighted ? SemanticColors.dangerBorder : SemanticColors.borderSubtle, lineWidth: isHighlighted ? 1.2 : 0.8)
+            )
+            .onChange(of: text.wrappedValue) { _ in
+                if errorField == fieldKey {
+                    errorField = nil
+                    errorMessage = nil
+                }
+            }
+        }
+    }
+
+    private func submit() {
+        guard !busy else { return }
+        errorField = nil
+        errorMessage = nil
+
+        if password != confirmPassword {
+            errorField = "confirm_password"
+            errorMessage = "Mật khẩu nhập lại không khớp."
+            HapticsManager.warning()
+            return
+        }
+
+        let optionalCccd = cccd.trimmingCharacters(in: .whitespacesAndNewlines)
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let res = try await authService.registerWorker(
+                    displayName: displayName,
+                    phone: phone,
+                    username: username,
+                    password: password,
+                    cccd: optionalCccd.isEmpty ? nil : optionalCccd
+                )
+                HapticsManager.success()
+                dismiss()
+                onSuccess(res)
+            } catch let err as PortalApiError {
+                HapticsManager.error()
+                errorField = err.field
+                errorMessage = err.message
+            } catch {
+                HapticsManager.error()
+                errorMessage = "Không thể kết nối máy chủ đăng ký. Vui lòng thử lại."
             }
         }
     }

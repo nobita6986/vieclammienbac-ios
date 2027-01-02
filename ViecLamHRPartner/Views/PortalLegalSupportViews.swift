@@ -166,3 +166,40 @@ struct QuickApplyPrivacyConsentNotice: View {
         .accessibilityIdentifier("quick_apply_privacy_consent_notice")
     }
 }
+
+/// Passive consent notice displayed below the Worker self-registration submit CTA (no checkbox).
+struct WorkerRegisterPrivacyConsentNotice: View {
+    var baseUrl: String = PortalEnvironment.defaultBaseUrl
+    @EnvironmentObject private var themeStore: ThemeStore
+    @State private var activeSafariItem: SafariSheetUrlItem? = nil
+
+    var body: some View {
+        Button {
+            HapticsManager.lightImpact()
+            activeSafariItem = SafariSheetUrlItem(
+                url: PortalLegalLinks.privacyPolicyUrl(baseUrl: baseUrl)
+            )
+        } label: {
+            (
+                Text("Bằng việc bấm Đăng ký, bạn đồng ý với ")
+                    .foregroundColor(SemanticColors.textSecondary)
+                + Text("Chính sách bảo mật")
+                    .foregroundColor(themeStore.palette.primary)
+                    .fontWeight(.semibold)
+                    .underline()
+                + Text(".")
+                    .foregroundColor(SemanticColors.textSecondary)
+            )
+            .font(.caption2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+        .sheet(item: $activeSafariItem) { item in
+            SafariWebSheet(url: item.url)
+                .ignoresSafeArea()
+        }
+        .accessibilityIdentifier("worker_register_privacy_consent_notice")
+    }
+}

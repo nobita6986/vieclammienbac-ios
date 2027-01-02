@@ -224,7 +224,25 @@ struct PortalApiError: Error, Equatable {
             message = "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Gửi lại để tránh trùng ca."
         case code == "WORKER_ATTENDANCE_STORAGE_UNAVAILABLE" || code == "WORKER_ATTENDANCE_UNAVAILABLE":
             message = "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Gửi lại."
-        case statusCode == 429:
+        case code == "WORKER_DISPLAY_NAME_INVALID":
+            message = "Họ và tên không hợp lệ. Vui lòng nhập từ 2 đến 120 ký tự."
+        case code == "WORKER_PHONE_INVALID":
+            message = "Số điện thoại không hợp lệ. Vui lòng nhập đúng 10 số bắt đầu bằng 0."
+        case code == "WORKER_PHONE_TAKEN":
+            message = "Số điện thoại này đã được đăng ký tài khoản. Vui lòng đăng nhập."
+        case code == "WORKER_USERNAME_INVALID":
+            message = "Username không hợp lệ (3–48 ký tự gồm chữ thường không dấu, số, . _ -)."
+        case code == "WORKER_USERNAME_TAKEN":
+            message = "Username này đã được sử dụng. Vui lòng chọn username khác."
+        case code == "WORKER_PASSWORD_WEAK":
+            message = "Mật khẩu chưa đủ mạnh. Vui lòng chọn mật khẩu tối thiểu 8 ký tự."
+        case code == "WORKER_CCCD_INVALID":
+            message = "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số hoặc để trống."
+        case code == "WORKER_CCCD_TAKEN":
+            message = "Số CCCD này đã gắn với một tài khoản khác. Vui lòng đăng nhập."
+        case code == "REGISTRATION_UNAVAILABLE":
+            message = "Chức năng đăng ký tạm thời gián đoạn. Vui lòng thử lại sau."
+        case code == "RATE_LIMITED" || statusCode == 429:
             if let retryAfter {
                 message = "Bạn thao tác quá nhanh. Vui lòng thử lại sau \(retryAfter) giây."
             } else {

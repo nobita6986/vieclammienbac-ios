@@ -154,10 +154,17 @@ struct WorkerProfileView: View {
                     if let workerCode = profile?.workerCode?.nilIfEmpty {
                         infoRow("Mã hồ sơ NLĐ", value: workerCode)
                     }
-                    let cccdValue = profile?.cccdPlain
-                        ?? actor.workerAccount?.cccdDisplay
-                        ?? profile?.cccdMasked
-                        ?? "************"
+                    if let loginUsername = (profile?.loginUsername ?? actor.workerAccount?.loginUsername)?.nilIfEmpty {
+                        infoRow("Username", value: loginUsername)
+                    }
+                    if let regPhone = (profile?.registrationPhone ?? actor.workerAccount?.registrationPhone)?.nilIfEmpty {
+                        infoRow("SĐT đăng ký", value: regPhone)
+                    }
+                    let cccdValue = profile?.cccdPlain?.nilIfEmpty
+                        ?? actor.workerAccount?.cccdPlain?.nilIfEmpty
+                        ?? profile?.cccdMasked?.nilIfEmpty
+                        ?? actor.workerAccount?.cccdMasked?.nilIfEmpty
+                        ?? "Chưa cập nhật"
                     infoRow("CCCD", value: cccdValue)
                     infoRow(
                         "Trạng thái",
@@ -738,7 +745,7 @@ private struct WorkerEpisodeDetailSheet: View {
                             }
                             if let rec = d.recruiterName?.nilIfEmpty { row("Người tuyển dụng", value: rec) }
                             row("Ngày sinh", value: d.dateOfBirth?.nilIfEmpty.map(AttendanceDateUtils.formatIsoDateVi) ?? "Chưa cập nhật")
-                            row("CCCD", value: d.cccdMasked)
+                            row("CCCD", value: d.cccdMasked?.nilIfEmpty ?? "Chưa cập nhật")
                             if let phone = d.phoneMasked?.nilIfEmpty { row("SĐT", value: phone) }
                             if let addr = d.addressMasked?.nilIfEmpty { row("Địa chỉ", value: addr) }
                         }

@@ -9,6 +9,8 @@ enum WorkerReferralFormCopy {
 
 struct WorkerReferralsView: View {
     let workerService: WorkerPortalService
+    var initialReferralCode: String? = nil
+    var initialShareBaseUrl: String? = nil
     var onReferralCodeLoaded: ((String, String) -> Void)? = nil
     var onBack: (() -> Void)? = nil
     let onSessionExpired: () -> Void
@@ -80,6 +82,12 @@ struct WorkerReferralsView: View {
             await loadReferrals(reset: true)
         }
         .task {
+            if referralCode.isEmpty, let seed = initialReferralCode?.nilIfEmpty {
+                referralCode = seed
+            }
+            if let seedUrl = initialShareBaseUrl?.nilIfEmpty {
+                shareBaseUrl = seedUrl
+            }
             await loadReferrals(reset: true)
         }
         .accessibilityIdentifier("worker_referrals_screen")
