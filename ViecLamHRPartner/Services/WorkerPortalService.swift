@@ -21,15 +21,19 @@ final class WorkerPortalService {
             workerCode: (p["worker_code"] as? String)?.nilIfEmpty,
             appUserId: (p["app_user_id"] as? String) ?? "",
             displayName: ((p["display_name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-            cccdMasked: (p["cccd_masked"] as? String) ?? "************",
-            cccdLast4: (p["cccd_last4"] as? String) ?? "",
+            cccdMasked: (p["cccd_masked"] as? String)?.nilIfEmpty,
+            cccdLast4: (p["cccd_last4"] as? String)?.nilIfEmpty,
             accountState: (p["account_state"] as? String) ?? "ACTIVE",
             activatedAt: (p["activated_at"] as? String)?.nilIfEmpty,
             mustChangePassword: (p["must_change_password"] as? Bool) ?? false,
             passwordChangedAt: (p["password_changed_at"] as? String)?.nilIfEmpty,
             verifiedEpisodeCount: (p["verified_episode_count"] as? Int) ?? 0,
             version: (p["version"] as? Int) ?? 1,
-            cccdPlain: (p["cccd"] as? String)?.nilIfEmpty
+            cccdPlain: (p["cccd"] as? String)?.nilIfEmpty,
+            loginUsername: (p["login_username"] as? String)?.nilIfEmpty,
+            accountOrigin: (p["account_origin"] as? String)?.nilIfEmpty,
+            registrationPhone: (p["registration_phone"] as? String)?.nilIfEmpty,
+            referralCode: (p["referral_code"] as? String)?.nilIfEmpty
         )
     }
 
@@ -97,7 +101,7 @@ final class WorkerPortalService {
             displayName: (ep["display_name"] as? String) ?? "",
             gender: (ep["gender"] as? String)?.nilIfEmpty,
             dateOfBirth: (ep["date_of_birth"] as? String)?.nilIfEmpty,
-            cccdMasked: (ep["cccd_masked"] as? String) ?? "************",
+            cccdMasked: (ep["cccd_masked"] as? String)?.nilIfEmpty,
             addressMasked: (ep["address_masked"] as? String)?.nilIfEmpty,
             phoneMasked: (ep["phone_masked"] as? String)?.nilIfEmpty,
             employmentStatusHistory: history

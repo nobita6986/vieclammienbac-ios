@@ -1,13 +1,13 @@
 import Foundation
 
-struct WorkerPortalProfile: Equatable {
+struct WorkerPortalProfile: Equatable, Decodable {
     let workerAccountId: String
     let workerId: String?
     let workerCode: String?
     let appUserId: String
     let displayName: String
-    let cccdMasked: String
-    let cccdLast4: String
+    let cccdMasked: String?
+    let cccdLast4: String?
     let accountState: String
     let activatedAt: String?
     let mustChangePassword: Bool
@@ -15,6 +15,31 @@ struct WorkerPortalProfile: Equatable {
     let verifiedEpisodeCount: Int
     let version: Int
     var cccdPlain: String?
+    var loginUsername: String?
+    var accountOrigin: String?
+    var registrationPhone: String?
+    var referralCode: String?
+
+    enum CodingKeys: String, CodingKey {
+        case workerAccountId = "worker_account_id"
+        case workerId = "worker_id"
+        case workerCode = "worker_code"
+        case appUserId = "app_user_id"
+        case displayName = "display_name"
+        case cccdMasked = "cccd_masked"
+        case cccdLast4 = "cccd_last4"
+        case accountState = "account_state"
+        case activatedAt = "activated_at"
+        case mustChangePassword = "must_change_password"
+        case passwordChangedAt = "password_changed_at"
+        case verifiedEpisodeCount = "verified_episode_count"
+        case version
+        case cccdPlain = "cccd"
+        case loginUsername = "login_username"
+        case accountOrigin = "account_origin"
+        case registrationPhone = "registration_phone"
+        case referralCode = "referral_code"
+    }
 
     init(
         workerAccountId: String,
@@ -22,34 +47,64 @@ struct WorkerPortalProfile: Equatable {
         workerCode: String? = nil,
         appUserId: String,
         displayName: String,
-        cccdMasked: String,
-        cccdLast4: String,
+        cccdMasked: String? = nil,
+        cccdLast4: String? = nil,
         accountState: String,
         activatedAt: String?,
         mustChangePassword: Bool,
         passwordChangedAt: String?,
         verifiedEpisodeCount: Int,
         version: Int,
-        cccdPlain: String? = nil
+        cccdPlain: String? = nil,
+        loginUsername: String? = nil,
+        accountOrigin: String? = nil,
+        registrationPhone: String? = nil,
+        referralCode: String? = nil
     ) {
         self.workerAccountId = workerAccountId
         self.workerId = workerId
         self.workerCode = workerCode
         self.appUserId = appUserId
         self.displayName = displayName
-        self.cccdMasked = cccdMasked
-        self.cccdLast4 = cccdLast4
+        self.cccdMasked = cccdMasked?.nilIfEmpty
+        self.cccdLast4 = cccdLast4?.nilIfEmpty
         self.accountState = accountState
         self.activatedAt = activatedAt
         self.mustChangePassword = mustChangePassword
         self.passwordChangedAt = passwordChangedAt
         self.verifiedEpisodeCount = verifiedEpisodeCount
         self.version = version
-        self.cccdPlain = cccdPlain
+        self.cccdPlain = cccdPlain?.nilIfEmpty
+        self.loginUsername = loginUsername?.nilIfEmpty
+        self.accountOrigin = accountOrigin?.nilIfEmpty
+        self.registrationPhone = registrationPhone?.nilIfEmpty
+        self.referralCode = referralCode?.nilIfEmpty
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.workerAccountId = (try container.decodeIfPresent(String.self, forKey: .workerAccountId)) ?? ""
+        self.workerId = try container.decodeIfPresent(String.self, forKey: .workerId)?.nilIfEmpty
+        self.workerCode = try container.decodeIfPresent(String.self, forKey: .workerCode)?.nilIfEmpty
+        self.appUserId = (try container.decodeIfPresent(String.self, forKey: .appUserId)) ?? ""
+        self.displayName = ((try container.decodeIfPresent(String.self, forKey: .displayName)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.cccdMasked = try container.decodeIfPresent(String.self, forKey: .cccdMasked)?.nilIfEmpty
+        self.cccdLast4 = try container.decodeIfPresent(String.self, forKey: .cccdLast4)?.nilIfEmpty
+        self.accountState = (try container.decodeIfPresent(String.self, forKey: .accountState))?.nilIfEmpty ?? "ACTIVE"
+        self.activatedAt = try container.decodeIfPresent(String.self, forKey: .activatedAt)?.nilIfEmpty
+        self.mustChangePassword = (try container.decodeIfPresent(Bool.self, forKey: .mustChangePassword)) ?? false
+        self.passwordChangedAt = try container.decodeIfPresent(String.self, forKey: .passwordChangedAt)?.nilIfEmpty
+        self.verifiedEpisodeCount = (try container.decodeIfPresent(Int.self, forKey: .verifiedEpisodeCount)) ?? 0
+        self.version = (try container.decodeIfPresent(Int.self, forKey: .version)) ?? 1
+        self.cccdPlain = try container.decodeIfPresent(String.self, forKey: .cccdPlain)?.nilIfEmpty
+        self.loginUsername = try container.decodeIfPresent(String.self, forKey: .loginUsername)?.nilIfEmpty
+        self.accountOrigin = try container.decodeIfPresent(String.self, forKey: .accountOrigin)?.nilIfEmpty
+        self.registrationPhone = try container.decodeIfPresent(String.self, forKey: .registrationPhone)?.nilIfEmpty
+        self.referralCode = try container.decodeIfPresent(String.self, forKey: .referralCode)?.nilIfEmpty
     }
 
     var cccdDisplay: String {
-        cccdPlain?.nilIfEmpty ?? cccdMasked
+        cccdPlain?.nilIfEmpty ?? cccdMasked?.nilIfEmpty ?? "Chưa cập nhật"
     }
 }
 
@@ -105,7 +160,7 @@ struct WorkerEpisodeDetail: Equatable {
     let displayName: String
     let gender: String?
     let dateOfBirth: String?
-    let cccdMasked: String
+    let cccdMasked: String?
     let addressMasked: String?
     let phoneMasked: String?
     let employmentStatusHistory: [WorkerEpisodeStatusEvent]

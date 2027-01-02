@@ -355,6 +355,23 @@ struct PortalAppShellView: View {
                 },
                 onBrowseJobs: {
                     activeTab = .jobs
+                },
+                onRegisterSuccess: { registration in
+                    pendingPostLoginDeepLink = nil
+                    sessionExpiredNotice = nil
+                    currentActor = registration.actor
+                    if !registration.referralCode.isEmpty {
+                        workerReferralCode = registration.referralCode
+                        toastState = ("Đăng ký thành công! Mã giới thiệu của bạn: \(registration.referralCode)", .success)
+                    } else {
+                        toastState = ("Đăng ký tài khoản thành công!", .success)
+                    }
+                    sessionEpoch += 1
+                    activeTab = .workerReferrals
+                    Task {
+                        await pushManager.syncDeviceRegistration(force: true)
+                        await pushManager.refreshUnreadCount(isWorker: true)
+                    }
                 }
             )
         case .workerAttendance:
@@ -425,6 +442,8 @@ struct PortalAppShellView: View {
             if currentActor?.isWorker == true {
                 WorkerReferralsView(
                     workerService: workerService,
+                    initialReferralCode: workerReferralCode,
+                    initialShareBaseUrl: workerShareBaseUrl,
                     onReferralCodeLoaded: { code, baseUrl in
                         workerReferralCode = code
                         workerShareBaseUrl = baseUrl

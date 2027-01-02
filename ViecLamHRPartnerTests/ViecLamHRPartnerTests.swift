@@ -5028,4 +5028,322 @@ final class ViecLamHRPartnerTests: XCTestCase {
         }
         XCTAssertEqual(MockURLProtocol.capturedRequests.count, requestCountBeforeInvalid)
     }
+
+    // 48. Worker self-registration: with & without CCCD, omits blank cccd, sets session cookie, nullable cccdMasked/cccdLast4
+    func testWorkerSelfRegistrationWithAndWithoutCccd() async throws {
+        var callIndex = 0
+        MockURLProtocol.handler = { _ in
+            callIndex += 1
+            if callIndex == 1 {
+                let body: [String: Any] = [
+                    "ok": true,
+                    "worker_account_id": "wa-self-001",
+                    "worker_code": "NLD-2027-0001",
+                    "login_username": "an.self01",
+                    "registration_phone": "0912345678",
+                    "referral_code": "GT-ABCD1234",
+                    "account_origin": "SELF_REGISTERED",
+                    "cccd_masked": NSNull(),
+                    "cccd_last4": NSNull(),
+                    "actor": [
+                        "app_user_id": "u-self-001",
+                        "display_name": "Nguyễn Văn An",
+                        "worker_account": [
+                            "cccd_masked": NSNull(),
+                            "cccd_last4": NSNull(),
+                            "account_state": "ACTIVE",
+                            "must_change_password": false,
+                            "verified_episode_count": 0,
+                            "login_username": "an.self01",
+                            "account_origin": "SELF_REGISTERED",
+                            "registration_phone": "0912345678",
+                            "referral_code": "GT-ABCD1234"
+                        ]
+                    ]
+                ]
+                return (
+                    201,
+                    [
+                        "Content-Type": "application/json",
+                        "Set-Cookie": "sb-session=self-reg-tok; Path=/; HttpOnly; Secure"
+                    ],
+                    try JSONSerialization.data(withJSONObject: body)
+                )
+            }
+            let body: [String: Any] = [
+                "ok": true,
+                "worker_account_id": "wa-self-002",
+                "worker_code": "NLD-2027-0002",
+                "login_username": "binh.self02",
+                "registration_phone": "0987654321",
+                "referral_code": "GT-EFGH5678",
+                "account_origin": "SELF_REGISTERED",
+                "cccd_masked": "********2345",
+                "cccd_last4": "2345",
+                "actor": [
+                    "app_user_id": "u-self-002",
+                    "display_name": "Trần Văn Bình",
+                    "worker_account": [
+                        "cccd_masked": "********2345",
+                        "cccd_last4": "2345",
+                        "account_state": "ACTIVE",
+                        "must_change_password": false,
+                        "verified_episode_count": 0
+                    ]
+                ]
+            ]
+            return (201, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+        }
+
+        let cookieStore = HostScopedCookieStore(backing: InMemoryKeychainBacking())
+        let client = makeMockClient(baseUrl: "https://x-ai.click", cookieStore: cookieStore)
+        let auth = PortalAuthService(httpClient: client)
+
+        // 1. Without CCCD (blank whitespace must be omitted from JSON body)
+        let regNoCccd = try await auth.registerWorker(
+            displayName: "  Nguyễn Văn An  ",
+            phone: "+84 912-345-678",
+            username: "An.Self01",
+            password: "Password123!",
+            cccd: "   "
+        )
+        let req1 = try XCTUnwrap(MockURLProtocol.capturedRequests.first)
+        XCTAssertEqual(req1.method, "POST")
+        XCTAssertEqual(req1.url.path, "/api/public/worker-register")
+        let body1 = try XCTUnwrap(req1.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(body1["display_name"] as? String, "Nguyễn Văn An")
+        XCTAssertEqual(body1["phone"] as? String, "0912345678")
+        XCTAssertEqual(body1["username"] as? String, "an.self01")
+        XCTAssertEqual(body1["password"] as? String, "Password123!")
+        XCTAssertNil(body1["cccd"], "Blank CCCD must be omitted from registration JSON payload")
+
+        XCTAssertEqual(regNoCccd.workerAccountId, "wa-self-001")
+        XCTAssertEqual(regNoCccd.workerCode, "NLD-2027-0001")
+        XCTAssertEqual(regNoCccd.loginUsername, "an.self01")
+        XCTAssertEqual(regNoCccd.registrationPhone, "0912345678")
+        XCTAssertEqual(regNoCccd.referralCode, "GT-ABCD1234")
+        XCTAssertEqual(regNoCccd.accountOrigin, "SELF_REGISTERED")
+        XCTAssertNil(regNoCccd.cccdMasked)
+        XCTAssertNil(regNoCccd.cccdLast4)
+        XCTAssertNil(regNoCccd.actor.workerAccount?.cccdMasked)
+        XCTAssertNil(regNoCccd.actor.workerAccount?.cccdLast4)
+        XCTAssertEqual(regNoCccd.actor.workerAccount?.cccdDisplay, "Chưa cập nhật")
+        XCTAssertEqual(regNoCccd.actor.workerAccount?.loginUsername, "an.self01")
+        XCTAssertEqual(regNoCccd.actor.workerAccount?.accountOrigin, "SELF_REGISTERED")
+        XCTAssertEqual(regNoCccd.actor.workerAccount?.registrationPhone, "0912345678")
+        XCTAssertEqual(regNoCccd.actor.workerAccount?.referralCode, "GT-ABCD1234")
+        XCTAssertTrue(cookieStore.cookieNames(forHost: "x-ai.click").contains("sb-session"))
+
+        // 2. With CCCD
+        let regWithCccd = try await auth.registerWorker(
+            displayName: "Trần Văn Bình",
+            phone: "0987654321",
+            username: "binh.self02",
+            password: "Password123!",
+            cccd: "0012-0001-2345"
+        )
+        let req2 = try XCTUnwrap(MockURLProtocol.capturedRequests.last)
+        let body2 = try XCTUnwrap(req2.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(body2["cccd"] as? String, "001200012345")
+        XCTAssertEqual(regWithCccd.cccdMasked, "********2345")
+        XCTAssertEqual(regWithCccd.cccdLast4, "2345")
+        XCTAssertEqual(regWithCccd.actor.workerAccount?.cccdPlain, "001200012345")
+        XCTAssertEqual(regWithCccd.actor.workerAccount?.cccdDisplay, "001200012345")
+        XCTAssertEqual(regWithCccd.actor.workerAccount?.loginUsername, "binh.self02")
+        XCTAssertEqual(regWithCccd.actor.workerAccount?.referralCode, "GT-EFGH5678")
+        XCTAssertEqual(regWithCccd.actor.workerAccount?.accountOrigin, "SELF_REGISTERED")
+    }
+
+    // 49. Nullable cccdMasked/cccdLast4 decoding via JSONDecoder (decodeIfPresent) and WorkerPortalService.fetchProfile
+    func testNullableCccdDecodingViaJSONDecoderAndProfileService() async throws {
+        let accountNullJson = Data(#"""
+        {
+          "cccd_masked": null,
+          "cccd_last4": null,
+          "account_state": "ACTIVE",
+          "must_change_password": false,
+          "verified_episode_count": 0,
+          "login_username": "khach.tu.dang.ky",
+          "account_origin": "SELF_REGISTERED",
+          "registration_phone": "0911222333",
+          "referral_code": "GT-12345678"
+        }
+        """#.utf8)
+        let decodedAccount = try JSONDecoder().decode(WorkerAccountInfo.self, from: accountNullJson)
+        XCTAssertNil(decodedAccount.cccdMasked)
+        XCTAssertNil(decodedAccount.cccdLast4)
+        XCTAssertEqual(decodedAccount.cccdDisplay, "Chưa cập nhật")
+        XCTAssertEqual(decodedAccount.loginUsername, "khach.tu.dang.ky")
+        XCTAssertEqual(decodedAccount.accountOrigin, "SELF_REGISTERED")
+        XCTAssertEqual(decodedAccount.registrationPhone, "0911222333")
+        XCTAssertEqual(decodedAccount.referralCode, "GT-12345678")
+
+        let accountOmittedJson = Data(#"{"account_state":"ACTIVE","must_change_password":false,"verified_episode_count":0}"#.utf8)
+        let decodedOmitted = try JSONDecoder().decode(WorkerAccountInfo.self, from: accountOmittedJson)
+        XCTAssertNil(decodedOmitted.cccdMasked)
+        XCTAssertNil(decodedOmitted.cccdLast4)
+        XCTAssertEqual(decodedOmitted.cccdDisplay, "Chưa cập nhật")
+
+        let profileNullJson = Data(#"""
+        {
+          "worker_account_id": "wa-1",
+          "app_user_id": "u-1",
+          "display_name": "Lê Thị C",
+          "cccd_masked": null,
+          "cccd_last4": null,
+          "account_state": "ACTIVE",
+          "must_change_password": false,
+          "verified_episode_count": 0,
+          "version": 1,
+          "login_username": "le.thi.c",
+          "account_origin": "SELF_REGISTERED",
+          "registration_phone": "0909888777",
+          "referral_code": "GT-99887766"
+        }
+        """#.utf8)
+        let decodedProfile = try JSONDecoder().decode(WorkerPortalProfile.self, from: profileNullJson)
+        XCTAssertNil(decodedProfile.cccdMasked)
+        XCTAssertNil(decodedProfile.cccdLast4)
+        XCTAssertEqual(decodedProfile.cccdDisplay, "Chưa cập nhật")
+        XCTAssertEqual(decodedProfile.loginUsername, "le.thi.c")
+        XCTAssertEqual(decodedProfile.accountOrigin, "SELF_REGISTERED")
+        XCTAssertEqual(decodedProfile.registrationPhone, "0909888777")
+        XCTAssertEqual(decodedProfile.referralCode, "GT-99887766")
+
+        MockURLProtocol.handler = { _ in
+            let body: [String: Any] = [
+                "ok": true,
+                "profile": [
+                    "worker_account_id": "wa-1",
+                    "app_user_id": "u-1",
+                    "display_name": "Lê Thị C",
+                    "cccd_masked": NSNull(),
+                    "cccd_last4": NSNull(),
+                    "account_state": "ACTIVE",
+                    "must_change_password": false,
+                    "verified_episode_count": 0,
+                    "version": 1,
+                    "login_username": "le.thi.c",
+                    "account_origin": "SELF_REGISTERED",
+                    "registration_phone": "0909888777",
+                    "referral_code": "GT-99887766"
+                ]
+            ]
+            return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+        }
+        let service = WorkerPortalService(httpClient: makeMockClient())
+        let fetched = try await service.fetchProfile()
+        XCTAssertNil(fetched.cccdMasked)
+        XCTAssertNil(fetched.cccdLast4)
+        XCTAssertEqual(fetched.cccdDisplay, "Chưa cập nhật")
+        XCTAssertEqual(fetched.loginUsername, "le.thi.c")
+        XCTAssertEqual(fetched.accountOrigin, "SELF_REGISTERED")
+        XCTAssertEqual(fetched.registrationPhone, "0909888777")
+        XCTAssertEqual(fetched.referralCode, "GT-99887766")
+    }
+
+    // 50. Worker login accepts 10-digit VN phone and preserves nil CCCD for self-registered workers
+    func testWorkerLoginSupportsTenDigitVietnamPhone() async throws {
+        XCTAssertTrue(PortalAuthContract.isWorkerPhone("0912345678"))
+        XCTAssertFalse(PortalAuthContract.isWorkerPhone("036198001234"))
+        XCTAssertEqual(PortalAuthContract.normalizeWorkerIdentifier("  0912345678  "), "0912345678")
+        XCTAssertEqual(PortalAuthContract.normalizeWorkerIdentifier("0351234567"), "0351234567")
+
+        MockURLProtocol.handler = { _ in
+            let body: [String: Any] = [
+                "ok": true,
+                "actor": [
+                    "app_user_id": "u-phone-login",
+                    "display_name": "Phạm Minh D",
+                    "worker_account": [
+                        "cccd_masked": NSNull(),
+                        "cccd_last4": NSNull(),
+                        "account_state": "ACTIVE",
+                        "must_change_password": false,
+                        "verified_episode_count": 0,
+                        "login_username": "minh.d",
+                        "account_origin": "SELF_REGISTERED",
+                        "registration_phone": "0912345678"
+                    ]
+                ]
+            ]
+            return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: body))
+        }
+
+        let client = makeMockClient(baseUrl: "https://x-ai.click")
+        let auth = PortalAuthService(httpClient: client)
+        let actor = try await auth.loginWorker(rawIdentifier: "0912345678", password: "Password123!")
+
+        XCTAssertTrue(actor.isWorker)
+        XCTAssertNil(actor.workerAccount?.cccdPlain)
+        XCTAssertNil(actor.workerAccount?.cccdMasked)
+        XCTAssertEqual(actor.workerAccount?.cccdDisplay, "Chưa cập nhật")
+        XCTAssertEqual(actor.workerAccount?.registrationPhone, "0912345678")
+
+        let req = try XCTUnwrap(MockURLProtocol.capturedRequests.first)
+        let sentBody = try XCTUnwrap(req.bodyData.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(sentBody["email"] as? String, "0912345678")
+        XCTAssertEqual(sentBody["login_mode"] as? String, "worker")
+    }
+
+    // 51. Registration error code mapping & client-side validation
+    func testWorkerRegistrationErrorCodeMappingAndClientValidation() async {
+        let cases: [(Int, String, String?)] = [
+            (409, "WORKER_PHONE_TAKEN", "Số điện thoại"),
+            (409, "WORKER_USERNAME_TAKEN", "Username"),
+            (409, "WORKER_CCCD_TAKEN", "CCCD"),
+            (400, "WORKER_DISPLAY_NAME_INVALID", "Họ và tên"),
+            (400, "WORKER_PHONE_INVALID", "Số điện thoại"),
+            (400, "WORKER_USERNAME_INVALID", "Username"),
+            (400, "WORKER_PASSWORD_WEAK", "Mật khẩu"),
+            (400, "WORKER_CCCD_INVALID", "CCCD"),
+            (429, "RATE_LIMITED", "60 giây"),
+            (503, "REGISTRATION_UNAVAILABLE", "tạm thời gián đoạn")
+        ]
+
+        for (status, code, expectedSubstring) in cases {
+            let err = PortalApiError.mapHttpError(
+                statusCode: status,
+                bodyData: Data("{\"code\":\"\(code)\"}".utf8),
+                retryAfterHeader: code == "RATE_LIMITED" ? "60" : nil
+            )
+            XCTAssertEqual(err.statusCode, status)
+            XCTAssertEqual(err.backendCode, code)
+            XCTAssertFalse(err.message.contains(code), "Error message must not leak raw code \(code)")
+            if let expectedSubstring {
+                XCTAssertTrue(
+                    err.message.localizedCaseInsensitiveContains(expectedSubstring),
+                    "Expected '\(expectedSubstring)' in '\(err.message)' for \(code)"
+                )
+            }
+        }
+
+        let rateLimitedNoHeader = PortalApiError.mapHttpError(
+            statusCode: 429,
+            bodyData: Data(#"{"code":"RATE_LIMITED"}"#.utf8)
+        )
+        XCTAssertTrue(rateLimitedNoHeader.message.contains("quá nhanh"))
+
+        let auth = PortalAuthService(httpClient: makeMockClient())
+        let requestsBefore = MockURLProtocol.capturedRequests.count
+        let invalidCalls: [(String, String, String, String, String?, String)] = [
+            ("A", "0912345678", "valid.user", "Password123", nil, "WORKER_DISPLAY_NAME_INVALID"),
+            ("Nguyễn Văn An", "09123456", "valid.user", "Password123", nil, "WORKER_PHONE_INVALID"),
+            ("Nguyễn Văn An", "0912345678", "nguyễn an", "Password123", nil, "WORKER_USERNAME_INVALID"),
+            ("Nguyễn Văn An", "0912345678", "valid.user", "12345", nil, "WORKER_PASSWORD_WEAK"),
+            ("Nguyễn Văn An", "0912345678", "valid.user", "Password123", "12345", "WORKER_CCCD_INVALID")
+        ]
+
+        for (name, phone, user, pass, cccd, expectedCode) in invalidCalls {
+            do {
+                _ = try await auth.registerWorker(displayName: name, phone: phone, username: user, password: pass, cccd: cccd)
+                XCTFail("Expected \(expectedCode)")
+            } catch let err as PortalApiError {
+                XCTAssertEqual(err.backendCode, expectedCode)
+            } catch {
+                XCTFail("Unexpected error for \(expectedCode)")
+            }
+        }
+        XCTAssertEqual(MockURLProtocol.capturedRequests.count, requestsBefore, "Invalid registration inputs must fail client-side")
+    }
 }

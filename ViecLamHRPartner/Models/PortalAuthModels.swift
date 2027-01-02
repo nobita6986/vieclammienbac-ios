@@ -8,20 +8,89 @@ enum PortalRole: String, Equatable {
     var badgeLabel: String { rawValue }
 }
 
-struct WorkerAccountInfo: Equatable {
-    let cccdMasked: String
-    let cccdLast4: String
+struct WorkerAccountInfo: Equatable, Decodable {
+    let cccdMasked: String?
+    let cccdLast4: String?
     let accountState: String
     var mustChangePassword: Bool
     let verifiedEpisodeCount: Int
     var cccdPlain: String?
+    var loginUsername: String?
+    var accountOrigin: String?
+    var registrationPhone: String?
+    var referralCode: String?
+
+    enum CodingKeys: String, CodingKey {
+        case cccdMasked = "cccd_masked"
+        case cccdLast4 = "cccd_last4"
+        case accountState = "account_state"
+        case mustChangePassword = "must_change_password"
+        case verifiedEpisodeCount = "verified_episode_count"
+        case cccdPlain = "cccd"
+        case loginUsername = "login_username"
+        case accountOrigin = "account_origin"
+        case registrationPhone = "registration_phone"
+        case referralCode = "referral_code"
+    }
+
+    init(
+        cccdMasked: String? = nil,
+        cccdLast4: String? = nil,
+        accountState: String,
+        mustChangePassword: Bool,
+        verifiedEpisodeCount: Int,
+        cccdPlain: String? = nil,
+        loginUsername: String? = nil,
+        accountOrigin: String? = nil,
+        registrationPhone: String? = nil,
+        referralCode: String? = nil
+    ) {
+        self.cccdMasked = cccdMasked?.nilIfEmpty
+        self.cccdLast4 = cccdLast4?.nilIfEmpty
+        self.accountState = accountState
+        self.mustChangePassword = mustChangePassword
+        self.verifiedEpisodeCount = verifiedEpisodeCount
+        self.cccdPlain = cccdPlain?.nilIfEmpty
+        self.loginUsername = loginUsername?.nilIfEmpty
+        self.accountOrigin = accountOrigin?.nilIfEmpty
+        self.registrationPhone = registrationPhone?.nilIfEmpty
+        self.referralCode = referralCode?.nilIfEmpty
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawMasked = try container.decodeIfPresent(String.self, forKey: .cccdMasked)?.nilIfEmpty
+        let rawLast4 = try container.decodeIfPresent(String.self, forKey: .cccdLast4)?.nilIfEmpty
+        self.cccdMasked = rawMasked
+        self.cccdLast4 = rawLast4
+        self.accountState = (try container.decodeIfPresent(String.self, forKey: .accountState))?.nilIfEmpty ?? "ACTIVE"
+        self.mustChangePassword = (try container.decodeIfPresent(Bool.self, forKey: .mustChangePassword)) ?? false
+        self.verifiedEpisodeCount = (try container.decodeIfPresent(Int.self, forKey: .verifiedEpisodeCount)) ?? 0
+        self.cccdPlain = try container.decodeIfPresent(String.self, forKey: .cccdPlain)?.nilIfEmpty
+        self.loginUsername = try container.decodeIfPresent(String.self, forKey: .loginUsername)?.nilIfEmpty
+        self.accountOrigin = try container.decodeIfPresent(String.self, forKey: .accountOrigin)?.nilIfEmpty
+        self.registrationPhone = try container.decodeIfPresent(String.self, forKey: .registrationPhone)?.nilIfEmpty
+        self.referralCode = try container.decodeIfPresent(String.self, forKey: .referralCode)?.nilIfEmpty
+    }
 
     var cccdDisplay: String {
         if let plain = cccdPlain?.nilIfEmpty {
             return plain
         }
-        return cccdMasked
+        return cccdMasked?.nilIfEmpty ?? "Chưa cập nhật"
     }
+}
+
+struct WorkerRegistrationResponse: Equatable {
+    let actor: PortalActor
+    let workerAccountId: String
+    let workerCode: String?
+    let loginUsername: String
+    let registrationPhone: String
+    let referralCode: String
+    let accountOrigin: String
+    let cccdMasked: String?
+    let cccdLast4: String?
 }
 
 struct PartnerAccountInfo: Equatable {
@@ -473,14 +542,20 @@ enum PortalRouteGuard {
 
 enum PortalAuthContract {
     private static let cccdRegex = try! NSRegularExpression(pattern: "^[0-9]{12}$")
+    private static let vnPhone10Regex = try! NSRegularExpression(pattern: "^0[0-9]{9}$")
     private static let workerUidRegex = try! NSRegularExpression(pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{2,47}$")
     private static let partnerCodeRegex = try! NSRegularExpression(pattern: "^[a-z0-9][a-z0-9._-]{0,63}$")
 
-    static let workerIdentifierErrorMessage = "Nhập 12 số CCCD, mã NLĐ (VD: hrp-2026-005362) hoặc username không dấu, không khoảng trắng."
+    static let workerIdentifierErrorMessage = "Nhập 12 số CCCD, 10 số SĐT, mã NLĐ (VD: NLD-2026-0001) hoặc username không dấu, không khoảng trắng."
 
     static func isWorkerCccd(_ value: String) -> Bool {
         let range = NSRange(location: 0, length: value.utf16.count)
         return cccdRegex.firstMatch(in: value, range: range) != nil
+    }
+
+    static func isWorkerPhone(_ value: String) -> Bool {
+        let range = NSRange(location: 0, length: value.utf16.count)
+        return vnPhone10Regex.firstMatch(in: value, range: range) != nil
     }
 
     static func normalizeWorkerCccd(_ raw: String) -> String? {
@@ -489,15 +564,138 @@ enum PortalAuthContract {
         return cleaned
     }
 
+    static func normalizeRegistrationPhone(_ raw: String) -> String? {
+        guard let normalized = PublicJobsContract.normalizeVietnamPhone(raw),
+              isWorkerPhone(normalized) else {
+            return nil
+        }
+        return normalized
+    }
+
+    static func normalizeWorkerUsername(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else { return nil }
+        let range = NSRange(location: 0, length: trimmed.utf16.count)
+        guard workerUidRegex.firstMatch(in: trimmed, range: range) != nil else { return nil }
+        return trimmed.lowercased()
+    }
+
     static func normalizeWorkerIdentifier(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else { return nil }
         if isWorkerCccd(trimmed) {
             return trimmed
         }
+        if isWorkerPhone(trimmed) {
+            return trimmed
+        }
         let range = NSRange(location: 0, length: trimmed.utf16.count)
         guard workerUidRegex.firstMatch(in: trimmed, range: range) != nil else { return nil }
         return trimmed.lowercased()
+    }
+
+    static func buildWorkerRegistrationPayload(
+        displayName: String,
+        phone: String,
+        username: String,
+        password: String,
+        cccd: String?
+    ) throws -> [String: Any] {
+        guard let cleanName = PublicJobsContract.normalizeApplicantName(displayName) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "WORKER_DISPLAY_NAME_INVALID",
+                field: "display_name",
+                message: "Họ và tên không hợp lệ. Vui lòng nhập từ 2 đến 120 ký tự."
+            )
+        }
+        guard let cleanPhone = normalizeRegistrationPhone(phone) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "WORKER_PHONE_INVALID",
+                field: "phone",
+                message: "Số điện thoại không hợp lệ. Vui lòng nhập đúng 10 số bắt đầu bằng 0."
+            )
+        }
+        guard let cleanUsername = normalizeWorkerUsername(username) else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "WORKER_USERNAME_INVALID",
+                field: "username",
+                message: "Username không hợp lệ (3–48 ký tự gồm chữ thường không dấu, số, . _ -)."
+            )
+        }
+        guard password.count >= 8 else {
+            throw PortalApiError(
+                statusCode: 400,
+                backendCode: "WORKER_PASSWORD_WEAK",
+                field: "password",
+                message: "Mật khẩu phải có ít nhất 8 ký tự."
+            )
+        }
+
+        var payload: [String: Any] = [
+            "display_name": cleanName,
+            "phone": cleanPhone,
+            "username": cleanUsername,
+            "password": password
+        ]
+
+        if let rawCccd = cccd?.trimmingCharacters(in: .whitespacesAndNewlines), !rawCccd.isEmpty {
+            guard let cleanCccd = normalizeWorkerCccd(rawCccd) else {
+                throw PortalApiError(
+                    statusCode: 400,
+                    backendCode: "WORKER_CCCD_INVALID",
+                    field: "cccd",
+                    message: "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số hoặc để trống."
+                )
+            }
+            payload["cccd"] = cleanCccd
+        }
+
+        return payload
+    }
+
+    static func parseWorkerRegistrationResponse(_ json: [String: Any]) throws -> WorkerRegistrationResponse {
+        var actor = try parseActorEnvelope(json)
+        let workerAccountId = (json["worker_account_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let workerCode = (json["worker_code"] as? String)?.nilIfEmpty
+        let loginUsername = (json["login_username"] as? String)?.nilIfEmpty
+            ?? actor.workerAccount?.loginUsername
+            ?? ""
+        let registrationPhone = (json["registration_phone"] as? String)?.nilIfEmpty
+            ?? actor.workerAccount?.registrationPhone
+            ?? ""
+        let referralCode = (json["referral_code"] as? String)?.nilIfEmpty
+            ?? actor.workerAccount?.referralCode
+            ?? ""
+        let accountOrigin = (json["account_origin"] as? String)?.nilIfEmpty
+            ?? actor.workerAccount?.accountOrigin
+            ?? "SELF_REGISTERED"
+        let cccdMasked = (json["cccd_masked"] as? String)?.nilIfEmpty
+            ?? actor.workerAccount?.cccdMasked
+        let cccdLast4 = (json["cccd_last4"] as? String)?.nilIfEmpty
+            ?? actor.workerAccount?.cccdLast4
+
+        if var w = actor.workerAccount {
+            w.loginUsername = w.loginUsername ?? loginUsername.nilIfEmpty
+            w.registrationPhone = w.registrationPhone ?? registrationPhone.nilIfEmpty
+            w.referralCode = w.referralCode ?? referralCode.nilIfEmpty
+            w.accountOrigin = w.accountOrigin ?? accountOrigin.nilIfEmpty
+            actor.workerAccount = w
+        }
+
+        return WorkerRegistrationResponse(
+            actor: actor,
+            workerAccountId: workerAccountId,
+            workerCode: workerCode,
+            loginUsername: loginUsername,
+            registrationPhone: registrationPhone,
+            referralCode: referralCode,
+            accountOrigin: accountOrigin,
+            cccdMasked: cccdMasked,
+            cccdLast4: cccdLast4
+        )
     }
 
     static func isValidPartnerCode(_ raw: String) -> Bool {
@@ -534,12 +732,16 @@ enum PortalAuthContract {
         var worker: WorkerAccountInfo?
         if let w = workerObj {
             worker = WorkerAccountInfo(
-                cccdMasked: (w["cccd_masked"] as? String)?.nilIfEmpty ?? "************",
-                cccdLast4: (w["cccd_last4"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+                cccdMasked: (w["cccd_masked"] as? String)?.nilIfEmpty,
+                cccdLast4: (w["cccd_last4"] as? String)?.nilIfEmpty,
                 accountState: (w["account_state"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "ACTIVE",
                 mustChangePassword: (w["must_change_password"] as? Bool) ?? false,
                 verifiedEpisodeCount: (w["verified_episode_count"] as? Int) ?? 0,
-                cccdPlain: (w["cccd"] as? String)?.nilIfEmpty
+                cccdPlain: (w["cccd"] as? String)?.nilIfEmpty,
+                loginUsername: (w["login_username"] as? String)?.nilIfEmpty,
+                accountOrigin: (w["account_origin"] as? String)?.nilIfEmpty,
+                registrationPhone: (w["registration_phone"] as? String)?.nilIfEmpty,
+                referralCode: (w["referral_code"] as? String)?.nilIfEmpty
             )
         }
 

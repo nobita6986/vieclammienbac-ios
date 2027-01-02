@@ -40,20 +40,65 @@ final class PortalAuthService {
                 httpClient.cookieStore.saveWorkerCccd(
                     baseUrlOrHost: httpClient.normalizedBaseUrl,
                     appUserId: actor.appUserId,
-                    cccdLast4: worker.cccdLast4,
+                    cccdLast4: worker.cccdLast4 ?? "",
                     cccdPlain: resolvedPlain
                 )
                 worker.cccdPlain = resolvedPlain
             } else if let cached = httpClient.cookieStore.loadWorkerCccd(
                 baseUrlOrHost: httpClient.normalizedBaseUrl,
                 appUserId: actor.appUserId,
-                cccdLast4: worker.cccdLast4
+                cccdLast4: worker.cccdLast4 ?? ""
             ) {
                 worker.cccdPlain = cached
             }
             actor.workerAccount = worker
         }
         return actor
+    }
+
+    func registerWorker(
+        displayName: String,
+        phone: String,
+        username: String,
+        password: String,
+        cccd: String? = nil
+    ) async throws -> WorkerRegistrationResponse {
+        let payload = try PortalAuthContract.buildWorkerRegistrationPayload(
+            displayName: displayName,
+            phone: phone,
+            username: username,
+            password: password,
+            cccd: cccd
+        )
+        let (_, json) = try await httpClient.postJson(
+            "/api/public/worker-register",
+            bodyJson: payload,
+            allowEmptySuccess: false,
+            step: "auth_register_worker"
+        )
+        let response = try PortalAuthContract.parseWorkerRegistrationResponse(json)
+        var actor = response.actor
+        if var worker = actor.workerAccount, let providedCccd = payload["cccd"] as? String {
+            httpClient.cookieStore.saveWorkerCccd(
+                baseUrlOrHost: httpClient.normalizedBaseUrl,
+                appUserId: actor.appUserId,
+                cccdLast4: worker.cccdLast4 ?? "",
+                cccdPlain: providedCccd
+            )
+            worker.cccdPlain = providedCccd
+            actor.workerAccount = worker
+        }
+        return WorkerRegistrationResponse(
+            actor: actor,
+            workerAccountId: response.workerAccountId,
+            workerCode: response.workerCode,
+            loginUsername: response.loginUsername,
+            registrationPhone: response.registrationPhone,
+            referralCode: response.referralCode,
+            accountOrigin: response.accountOrigin,
+            cccdMasked: response.cccdMasked,
+            cccdLast4: response.cccdLast4
+        )
     }
 
     func loginPartner(rawPartnerCode: String, password: String) async throws -> PortalActor {
@@ -89,7 +134,7 @@ final class PortalAuthService {
                 if let cached = httpClient.cookieStore.loadWorkerCccd(
                     baseUrlOrHost: httpClient.normalizedBaseUrl,
                     appUserId: actor.appUserId,
-                    cccdLast4: worker.cccdLast4
+                    cccdLast4: worker.cccdLast4 ?? ""
                 ) {
                     worker.cccdPlain = cached
                     actor.workerAccount = worker
